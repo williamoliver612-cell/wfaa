@@ -1,0 +1,64 @@
+import UIKit
+import SwiftUI
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        true
+    }
+
+    // Decide qual "tela" o iOS está pedindo: a do iPhone ou a do monitor externo.
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let role = connectingSceneSession.role
+        if role == .windowExternalDisplayNonInteractive {
+            let config = UISceneConfiguration(name: "Monitor", sessionRole: role)
+            config.delegateClass = ExternalSceneDelegate.self
+            return config
+        }
+        let config = UISceneConfiguration(name: "iPhone", sessionRole: role)
+        config.delegateClass = PhoneSceneDelegate.self
+        return config
+    }
+}
+
+/// Tela do iPhone: vira touchpad + teclado.
+final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
+        window.rootViewController = TouchpadViewController()
+        window.makeKeyAndVisible()
+        self.window = window
+    }
+}
+
+/// Tela do monitor: área de trabalho em resolução cheia (ex.: 1920×1080).
+final class ExternalSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
+        let host = UIHostingController(rootView: DesktopView().environmentObject(DesktopState.shared))
+        host.view.backgroundColor = .black
+        window.rootViewController = host
+        window.isHidden = false
+        self.window = window
+
+        DesktopState.shared.externalConnected = true
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        DesktopState.shared.externalConnected = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        window = nil
+    }
+}
