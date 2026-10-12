@@ -87,6 +87,36 @@ enum WebScripts {
         })();
         """
 
+    /// Endereço do link sob o cursor ("" se não houver).
+    static func link(at p: CGPoint) -> String {
+        """
+        (function(X,Y){
+          var vv=window.visualViewport, s=vv?vv.scale:1;
+          var x=(vv?vv.offsetLeft:0)+X/s, y=(vv?vv.offsetTop:0)+Y/s;
+          var el=document.elementFromPoint(x,y);
+          var a=(el&&el.closest)?el.closest('a[href]'):null;
+          return a?a.href:'';
+        })(\(p.x),\(p.y));
+        """
+    }
+
+    /// Texto selecionado na página ou no campo de texto ativo.
+    static let selectedText = """
+        (function(){
+          try{
+            var a=document.activeElement;
+            if(a&&('value' in a)&&typeof a.selectionStart==='number'&&a.selectionEnd>a.selectionStart){
+              return a.value.substring(a.selectionStart,a.selectionEnd);
+            }
+          }catch(e){}
+          var s=window.getSelection(); return s?s.toString():'';
+        })();
+        """
+
+    static func command(_ name: String) -> String {
+        "(function(){try{document.execCommand(\(jsString(name)));}catch(e){}return 0;})();"
+    }
+
     static let enter = """
         (function(){
           var a=document.activeElement; if(!a){return 0;}

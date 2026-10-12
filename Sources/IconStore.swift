@@ -66,8 +66,28 @@ struct AppIconView: View {
         .frame(width: size, height: size)
         .clipShape(shape)
         .overlay(shape.stroke(Color.black.opacity(0.1), lineWidth: 0.5))
+        .overlay(alignment: .bottomTrailing) {
+            if size >= 40, let badge = badgeSymbol {
+                Image(systemName: badge)
+                    .font(.system(size: size * 0.16, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: size * 0.32, height: size * 0.32)
+                    .background(Circle().fill(Color(hex: 0x1C1C1E)))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.6), lineWidth: 1))
+                    .offset(x: size * 0.06, y: size * 0.06)
+            }
+        }
         .shadow(color: Color.black.opacity(0.28), radius: size * 0.06, y: size * 0.03)
         .onAppear { store.load(app.iconDomain) }
+    }
+
+    /// Selo que indica app do iPhone ou atalho.
+    private var badgeSymbol: String? {
+        switch app.kind {
+        case .native: return "iphone"
+        case .shortcut: return "bolt.fill"
+        default: return nil
+        }
     }
 }
 

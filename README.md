@@ -1,51 +1,44 @@
-# WF Desk — modo desktop para iPhone
+# WF Desk — modo desktop para iPhone (v0.3)
 
 Liga o iPhone num monitor e abre uma área de trabalho em 1080p no estilo macOS.
-O iPhone vira touchpad e teclado.
+O iPhone vira trackpad e teclado.
 
 ## O que tem
 
-- **Barra de menus** no topo: menu "WF" (Launchpad, Mostrar Área de Trabalho, Fechar
-  Todas as Janelas, Ajustes), app ativo, bateria, Wi‑Fi, data e hora.
-- **Dock** com ampliação ao passar o cursor, nome do app, ponto nos apps abertos.
-- **Launchpad** com todos os apps.
-- **Janelas estilo Safari**: botões vermelho/amarelo/verde, voltar/avançar e barra
-  de endereço central. Arraste pela barra de título; encoste no topo para ampliar;
-  redimensione pelo canto inferior direito.
-- **Ícones oficiais** dos sites, baixados e guardados em cache automaticamente.
-- **Widgets**: Relógio, Calendário, Clima, Bateria do iPhone e Notas. Arraste para mover.
-- **Papel de parede**: 6 opções próprias ou uma foto do iPhone.
-- **Sessão salva**: janelas abertas (e a página em que estavam), posições, widgets,
-  Dock e papel de parede voltam como estavam na próxima abertura. Os logins dos sites
-  também ficam salvos.
+- **Barra de menus funcional**: WF, app ativo, Arquivo, Editar (desfazer, copiar,
+  colar, selecionar tudo), Visualizar (zoom, versão computador/celular, tela cheia),
+  Janela (minimizar, ampliar, formato celular/tela inteira, lista de janelas) e Ajuda.
+  Com um menu aberto, passar o cursor sobre outro título troca de menu.
+- **Clique direito** (toque com dois dedos) no Dock, nas janelas, nas páginas
+  (abrir link em nova janela, copiar link), nos widgets e na área de trabalho.
+- **Dock** com ampliação, nome do app, ponto nos apps abertos e menu de contexto
+  (nova janela, abrir em formato celular ou tela cheia, manter no Dock, encerrar).
+- **Launchpad** separado em Apps Web, Apps do iPhone e Atalhos.
+- **Janelas estilo Safari**. Botão verde = tela cheia (barra de menus aparece ao levar
+  o cursor ao topo, Dock ao levar à borda de baixo).
+- **Apps do iPhone**: WhatsApp, Instagram, YouTube, Spotify, Fotos, Música, Notas,
+  Arquivos etc. abrem no iPhone (o iOS não permite mostrá-los dentro de outro app);
+  o monitor espelha o app e, ao voltar, a sessão continua igual.
+- **Atalhos do app Atalhos**: rodam pelo nome e voltam sozinhos para o WF Desk.
+- **Apps internos**: Calculadora e DeskGames (jogos online e na nuvem).
+- **Apps web novos**: ChatGPT, Google AI Studio, CapCut Online, OpenMaps (OpenStreetMap).
+- **Widgets** arrastáveis: Relógio, Calendário, Clima, Bateria e Notas.
+- **Bloqueio** com Face ID ou código do iPhone.
+- **Backup e restauração** de toda a configuração num arquivo.
+- **Sessão salva** automaticamente.
 
-## Controles no iPhone
+## Gestos no iPhone
 
 | Gesto | Ação |
 |---|---|
 | Deslizar 1 dedo | Move o cursor |
 | Tocar | Clique |
-| 2 dedos | Rolar a página |
-| Segurar e arrastar | Mover janela ou widget / redimensionar janela |
-| Botão Launchpad | Abre/fecha o Launchpad |
-| Botão Voltar | Volta a página na janela da frente |
-| Botão Teclado | Abre o teclado (também abre sozinho ao clicar em campo de texto) |
-| Botão Ajustes | Papel de parede, widgets, Dock, sites, velocidade do cursor |
-
-## Adicionar apps
-
-- Pelo iPhone: **Ajustes → Adicionar site ou app web** (o ícone oficial vem sozinho).
-- No código: lista em `Sources/AppCatalog.swift`.
+| Tocar com 2 dedos | Clique direito |
+| Deslizar 2 dedos | Rolar |
+| Tocar e logo arrastar / segurar e arrastar / 3 dedos | Arrastar janelas e widgets |
 
 ## Gerar e instalar
 
-1. Envie as alterações pelo GitHub Desktop (Commit + Push origin).
-2. GitHub → **Actions** → a execução "Gerar IPA" roda sozinha.
-3. Baixe **WFDesk-ipa** em *Artifacts* e instale o `WFDesk.ipa` pelo Sideloadly.
-
-## Limitações
-
-- O app precisa ficar aberto no iPhone; se sair, o monitor volta a espelhar.
-- Os ícones vêm do serviço de favicons do Google; sites sem ícone em boa resolução
-  ficam com um ícone genérico colorido.
-- Arrastar elementos dentro dos sites e clique direito ainda não existem.
+1. GitHub Desktop: Commit + Push origin.
+2. GitHub → Actions → "Gerar IPA".
+3. Baixe **WFDesk-ipa** e instale pelo Sideloadly.

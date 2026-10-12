@@ -16,6 +16,7 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
     @Published var frame: CGRect
     @Published var isMaximized: Bool
     @Published var isMinimized = false
+    @Published var isFullScreen = false
     @Published var title: String
     @Published var addressText = ""
     @Published var isEditingAddress = false
@@ -23,43 +24,65 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isLoading = false
+    @Published private(set) var desktopMode: Bool
 
     var restoreFrame: CGRect
+    /// Moldura antes de entrar em tela cheia.
+    var preFullScreenFrame: CGRect = .zero
+    var preFullScreenMaximized = false
+
+    private var bag = Set<AnyCancellable>()
+
+    var isInternalPage: Bool {
+        if case .page = app.kind { return true }
+        return false
+    }
+
+    private var showingInternalPage: Bool {
+        isInternalPage && (webView.url == nil || webView.url?.host == "wfdesk.local")
+    }
+
     /// Endereço atual, para salvar a sessão.
-    var currentURLString: String {
+    var currentURLString: String? {
+        if showingInternalPage { return nil }
         if let url = webView.url, url.scheme == "http" || url.scheme == "https" { return url.absoluteString }
         return addressText.hasPrefix("http") ? addressText : app.url.absoluteString
     }
-    private var bag = Set<AnyCancellable>()
 
-    init(app: DeskApp, frame: CGRect, maximized: Bool, url startURL: URL? = nil) {
+    init(app: DeskApp, frame: CGRect, maximized: Bool, url startURL: URL? = nil, desktop: Bool? = nil) {
         self.app = app
         self.frame = frame
         self.restoreFrame = frame
         self.isMaximized = maximized
         self.title = app.name
+        self.desktopMode = desktop ?? (app.orientation == .landscape)
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default() // mantém logins entre janelas e aberturas
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        let prefs = WKWebpagePreferences()
-        prefs.preferredContentMode = app.orientation == .landscape ? .desktop : .mobile
-        config.defaultWebpagePreferences = prefs
 
         let webView = WKWebView(frame: CGRect(origin: .zero, size: frame.size), configuration: config)
-        webView.customUserAgent = app.orientation == .landscape ? UserAgents.desktop : UserAgents.mobile
         webView.allowsBackForwardNavigationGestures = false
+        webView.isOpaque = false
+        webView.backgroundColor = .black
         self.webView = webView
 
         super.init()
 
+        webView.customUserAgent = desktopMode ? UserAgents.desktop : UserAgents.mobile
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        let first = startURL ?? app.url
-        addressText = first.absoluteString
         observeWebView()
-        webView.load(URLRequest(url: first))
+
+        if case .page(let pageID) = app.kind, startURL == nil || startURL?.host == "wfdesk.local" {
+            addressText = app.name
+            webView.loadHTMLString(InternalPages.html(pageID), baseURL: app.url)
+        } else {
+            let first = startURL ?? app.url
+            addressText = first.absoluteString
+            webView.load(URLRequest(url: first))
+        }
     }
 
     private func observeWebView() {
@@ -75,7 +98,7 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
             .receive(on: DispatchQueue.main)
             .sink { [weak self] url in
                 guard let self = self, let url = url, !self.isEditingAddress else { return }
-                self.addressText = url.absoluteString
+                self.addressText = url.host == "wfdesk.local" ? self.app.name : url.absoluteString
             }
             .store(in: &bag)
 
@@ -96,6 +119,7 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
     }
 
     var displayAddress: String {
+        if showingInternalPage { return app.name }
         if let host = webView.url?.host {
             return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
@@ -122,12 +146,44 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
         }
     }
 
+    func reloadPage() {
+        if showingInternalPage, case .page(let pageID) = app.kind {
+            webView.loadHTMLString(InternalPages.html(pageID), baseURL: app.url)
+        } else {
+            webView.reload()
+        }
+    }
+
+    /// Alterna entre a versão para computador e a versão para celular do site.
+    func setDesktopMode(_ desktop: Bool) {
+        guard desktop != desktopMode else { return }
+        desktopMode = desktop
+        webView.customUserAgent = desktop ? UserAgents.desktop : UserAgents.mobile
+        reloadPage()
+    }
+
+    func zoom(by delta: CGFloat) {
+        webView.pageZoom = min(3, max(0.5, webView.pageZoom + delta))
+    }
+
+    func resetZoom() {
+        webView.pageZoom = 1
+    }
+
     func teardown() {
         bag.removeAll()
         webView.stopLoading()
         webView.loadHTMLString("", baseURL: nil)
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
+    }
+
+    // Versão do site (computador/celular) aplicada a cada navegação.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        preferences.preferredContentMode = desktopMode ? .desktop : .mobile
+        decisionHandler(.allow, preferences)
     }
 
     // Links que abririam nova aba (target=_blank) abrem na própria janela.

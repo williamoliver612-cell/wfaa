@@ -8,6 +8,32 @@ struct WindowSnapshot: Codable {
     var restoreFrame: CGRect
     var maximized: Bool
     var minimized: Bool
+    var fullScreen: Bool = false
+    var desktopMode: Bool? = nil
+
+    init(appID: String, url: String?, frame: CGRect, restoreFrame: CGRect, maximized: Bool,
+         minimized: Bool, fullScreen: Bool, desktopMode: Bool?) {
+        self.appID = appID
+        self.url = url
+        self.frame = frame
+        self.restoreFrame = restoreFrame
+        self.maximized = maximized
+        self.minimized = minimized
+        self.fullScreen = fullScreen
+        self.desktopMode = desktopMode
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        appID = try c.decode(String.self, forKey: .appID)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        frame = try c.decode(CGRect.self, forKey: .frame)
+        restoreFrame = try c.decodeIfPresent(CGRect.self, forKey: .restoreFrame) ?? frame
+        maximized = try c.decodeIfPresent(Bool.self, forKey: .maximized) ?? false
+        minimized = try c.decodeIfPresent(Bool.self, forKey: .minimized) ?? false
+        fullScreen = try c.decodeIfPresent(Bool.self, forKey: .fullScreen) ?? false
+        desktopMode = try c.decodeIfPresent(Bool.self, forKey: .desktopMode)
+    }
 }
 
 /// Tudo o que é salvo e restaurado a cada abertura.
@@ -19,6 +45,23 @@ struct SessionSnapshot: Codable {
     var cursorSpeed: Double = 1.0
     var weatherCity: String = "São Paulo"
     var windows: [WindowSnapshot] = []   // da janela de trás para a da frente
+    var lockEnabled: Bool = false
+
+    init() {}
+
+    // Campos ausentes (versões antigas) usam o valor padrão em vez de apagar a sessão.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = SessionSnapshot()
+        wallpaper = (try? c.decodeIfPresent(WallpaperChoice.self, forKey: .wallpaper)) ?? d.wallpaper
+        widgets = (try? c.decodeIfPresent([WidgetItem].self, forKey: .widgets)) ?? d.widgets
+        pinned = (try? c.decodeIfPresent([String].self, forKey: .pinned)) ?? d.pinned
+        customApps = (try? c.decodeIfPresent([CustomAppData].self, forKey: .customApps)) ?? d.customApps
+        cursorSpeed = (try? c.decodeIfPresent(Double.self, forKey: .cursorSpeed)) ?? d.cursorSpeed
+        weatherCity = (try? c.decodeIfPresent(String.self, forKey: .weatherCity)) ?? d.weatherCity
+        windows = (try? c.decodeIfPresent([WindowSnapshot].self, forKey: .windows)) ?? d.windows
+        lockEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lockEnabled)) ?? d.lockEnabled
+    }
 }
 
 enum SessionStore {

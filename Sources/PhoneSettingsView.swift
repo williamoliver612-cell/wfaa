@@ -1,7 +1,8 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
-/// Ajustes no iPhone: papel de parede, widgets, Dock, sites e cursor.
+/// Ajustes no iPhone: papel de parede, widgets, Dock, apps, atalhos, segurança e backup.
 struct PhoneSettingsView: View {
     @EnvironmentObject var state: DesktopState
     @Environment(\.dismiss) private var dismiss
@@ -10,7 +11,15 @@ struct PhoneSettingsView: View {
     @State private var newName = ""
     @State private var newAddress = ""
     @State private var newVertical = false
+    @State private var nativeName = ""
+    @State private var nativeScheme = ""
+    @State private var nativeIconSite = ""
+    @State private var shortcutName = ""
+    @State private var shortcutLabel = ""
     @State private var confirmReset = false
+    @State private var backupURL: URL?
+    @State private var importing = false
+    @State private var importMessage: String?
 
     var body: some View {
         NavigationView {
@@ -18,9 +27,17 @@ struct PhoneSettingsView: View {
                 wallpaperSection
                 widgetsSection
                 dockSection
-                addSiteSection
-                if !state.customApps.isEmpty { customSitesSection }
-                cursorSection
+                Group {
+                    addSiteSection
+                    addIPhoneAppSection
+                    addShortcutSection
+                    if !state.customApps.isEmpty { customItemsSection }
+                }
+                Group {
+                    cursorSection
+                    securitySection
+                    backupSection
+                }
                 Section {
                     Button("Restaurar layout padrão", role: .destructive) { confirmReset = true }
                 } footer: {
@@ -44,6 +61,26 @@ struct PhoneSettingsView: View {
                         await MainActor.run { state.setWallpaperPhoto(data) }
                     }
                 }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                switch result {
+                case .success(let url):
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    if let data = try? Data(contentsOf: url), state.importBackup(data) {
+                        importMessage = "Backup restaurado."
+                    } else {
+                        importMessage = "Este arquivo não é um backup do WF Desk."
+                    }
+                case .failure:
+                    importMessage = "Não foi possível abrir o arquivo."
+                }
+            }
+            .alert(importMessage ?? "", isPresented: Binding(
+                get: { importMessage != nil },
+                set: { if !$0 { importMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
             }
         }
         .preferredColorScheme(.dark)
@@ -106,27 +143,40 @@ struct PhoneSettingsView: View {
                     .buttonStyle(.borderless)
                 }
             }
+            Button("Organizar widgets") { state.arrangeWidgets() }
             TextField("Cidade do widget de clima", text: $state.weatherCity)
         } header: {
             Text("Widgets")
         } footer: {
-            Text("No monitor, segure e arraste um widget para mudar de lugar.")
+            Text("No monitor: toque e arraste (ou segure e arraste) um widget para mudar de lugar. Clique direito no widget para removê-lo.")
         }
     }
 
     private var dockSection: some View {
-        Section("Dock") {
-            ForEach(state.apps) { app in
-                Toggle(isOn: Binding(
-                    get: { state.pinnedAppIDs.contains(app.id) },
-                    set: { _ in state.togglePin(app.id) }
-                )) {
-                    HStack(spacing: 10) {
-                        AppIconView(app: app, size: 28)
-                        Text(app.name)
+        Section {
+            ForEach([AppCategory.web, .iphone, .shortcuts], id: \.rawValue) { category in
+                let list = state.apps.filter { $0.category == category }
+                if !list.isEmpty {
+                    Text(category.rawValue)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(.secondary)
+                    ForEach(list) { app in
+                        Toggle(isOn: Binding(
+                            get: { state.pinnedAppIDs.contains(app.id) },
+                            set: { _ in state.togglePin(app.id) }
+                        )) {
+                            HStack(spacing: 10) {
+                                AppIconView(app: app, size: 28)
+                                Text(app.name)
+                            }
+                        }
                     }
                 }
             }
+        } header: {
+            Text("Dock")
+        } footer: {
+            Text("Todos os itens também ficam no Launchpad.")
         }
     }
 
@@ -148,25 +198,76 @@ struct PhoneSettingsView: View {
         } header: {
             Text("Adicionar site ou app web")
         } footer: {
-            Text("O ícone oficial do site é baixado automaticamente.")
+            Text("Abre numa janela do WF Desk. O ícone oficial do site é baixado automaticamente.")
         }
     }
 
-    private var customSitesSection: some View {
-        Section("Sites adicionados") {
+    private var addIPhoneAppSection: some View {
+        Section {
+            TextField("Nome (ex.: Nubank)", text: $nativeName)
+            TextField("Endereço do app (ex.: nubank://)", text: $nativeScheme)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            TextField("Site para o ícone (opcional, ex.: nubank.com.br)", text: $nativeIconSite)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Adicionar ao Dock") {
+                state.addIPhoneApp(name: nativeName, scheme: nativeScheme, iconSite: nativeIconSite)
+                nativeName = ""
+                nativeScheme = ""
+                nativeIconSite = ""
+            }
+            .disabled(nativeName.trimmingCharacters(in: .whitespaces).isEmpty
+                      || nativeScheme.trimmingCharacters(in: .whitespaces).isEmpty)
+        } header: {
+            Text("Adicionar app do iPhone")
+        } footer: {
+            Text("O iOS não permite mostrar outro app dentro do WF Desk: o app abre no iPhone e o monitor passa a espelhá-lo. Ao voltar para o WF Desk, tudo continua onde estava.")
+        }
+    }
+
+    private var addShortcutSection: some View {
+        Section {
+            TextField("Nome exato do atalho no app Atalhos", text: $shortcutName)
+                .autocorrectionDisabled()
+            TextField("Nome no Dock (opcional)", text: $shortcutLabel)
+            Button("Adicionar ao Dock") {
+                state.addShortcut(named: shortcutName, label: shortcutLabel)
+                shortcutName = ""
+                shortcutLabel = ""
+            }
+            .disabled(shortcutName.trimmingCharacters(in: .whitespaces).isEmpty)
+        } header: {
+            Text("Adicionar atalho (app Atalhos)")
+        } footer: {
+            Text("O atalho roda no iPhone e, ao terminar, volta automaticamente para o WF Desk.")
+        }
+    }
+
+    private var customItemsSection: some View {
+        Section {
             ForEach(state.customApps) { custom in
                 HStack {
+                    Image(systemName: custom.kind == "native" ? "iphone" : (custom.kind == "shortcut" ? "square.stack.3d.up.fill" : "globe"))
+                        .foregroundColor(.secondary)
+                        .frame(width: 22)
                     Text(custom.name)
                     Spacer()
-                    Text(URL(string: custom.url)?.host ?? "")
+                    Text(custom.kind == "web" ? (URL(string: custom.url)?.host ?? "") : custom.url)
                         .foregroundColor(.secondary)
                         .font(.footnote)
+                        .lineLimit(1)
                 }
             }
             .onDelete { offsets in
                 let ids = offsets.map { state.customApps[$0].id }
                 ids.forEach { state.removeCustomApp($0) }
             }
+        } header: {
+            Text("Itens adicionados")
+        } footer: {
+            Text("Deslize para a esquerda para remover.")
         }
     }
 
@@ -176,6 +277,46 @@ struct PhoneSettingsView: View {
                 Text("Velocidade: \(String(format: "%.1f", state.cursorSpeed))×")
                 Slider(value: $state.cursorSpeed, in: 0.5...2.5, step: 0.1)
             }
+        }
+    }
+
+    private var securitySection: some View {
+        Section {
+            Toggle("Bloquear com Face ID / código", isOn: $state.lockEnabled)
+            Button("Bloquear agora") {
+                dismiss()
+                state.lockNow()
+            }
+            .disabled(!state.lockEnabled)
+        } header: {
+            Text("Segurança")
+        } footer: {
+            Text("Ao abrir o app (ou voltar depois de um tempo), o monitor mostra a tela de bloqueio até você desbloquear no iPhone com Face ID ou o código do aparelho.")
+        }
+    }
+
+    private var backupSection: some View {
+        Section {
+            if let url = backupURL {
+                ShareLink(item: url) {
+                    Label("Salvar / enviar backup", systemImage: "square.and.arrow.up")
+                }
+            } else {
+                Button {
+                    backupURL = state.exportBackup()
+                } label: {
+                    Label("Criar backup agora", systemImage: "externaldrive.badge.plus")
+                }
+            }
+            Button {
+                importing = true
+            } label: {
+                Label("Restaurar de um backup…", systemImage: "arrow.counterclockwise")
+            }
+        } header: {
+            Text("Cópia de segurança")
+        } footer: {
+            Text("O backup guarda janelas, Dock, widgets, sites, atalhos, ajustes e a foto do papel de parede num arquivo .json que você pode salvar no Arquivos, iCloud ou enviar.")
         }
     }
 }

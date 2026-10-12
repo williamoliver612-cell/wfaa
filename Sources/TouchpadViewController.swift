@@ -8,6 +8,7 @@ final class TouchpadViewController: UIViewController {
     private let statusLabel = UILabel()
     private let pad = TouchpadView()
     private let keyInput = KeyInputView()
+    private let lockOverlay = UIView()
     private var bag = Set<AnyCancellable>()
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
@@ -71,15 +72,21 @@ final class TouchpadViewController: UIViewController {
             haptic.impactOccurred()
             self?.state.click()
         }
+        pad.onRightClick = { [weak self] in
+            haptic.impactOccurred(intensity: 0.8)
+            self?.state.rightClick()
+        }
         pad.onScroll = { [weak self] d in self?.state.scroll(by: d) }
-        pad.onPressBegan = { [weak self] in
+        pad.onDragBegan = { [weak self] in
             haptic.impactOccurred(intensity: 1)
             self?.state.pressBegan()
         }
-        pad.onPressEnded = { [weak self] in self?.state.pressEnded() }
+        pad.onDragEnded = { [weak self] in self?.state.pressEnded() }
 
         keyInput.onText = { [weak self] text in self?.state.typeText(text) }
         keyInput.onDelete = { [weak self] in self?.state.deleteBackward() }
+
+        setupLockOverlay()
 
         state.$externalConnected
             .combineLatest(state.$screenSize)
@@ -101,11 +108,65 @@ final class TouchpadViewController: UIViewController {
                 guard let self = self else { return }
                 if target == .idle {
                     if self.keyInput.isFirstResponder { self.keyInput.resignFirstResponder() }
-                } else if !self.keyInput.isFirstResponder {
+                } else if !self.keyInput.isFirstResponder && self.presentedViewController == nil {
                     self.keyInput.becomeFirstResponder()
                 }
             }
             .store(in: &bag)
+
+        state.$locked
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] locked in
+                guard let self = self else { return }
+                self.lockOverlay.isHidden = !locked
+                if locked {
+                    self.keyInput.resignFirstResponder()
+                    self.view.bringSubviewToFront(self.lockOverlay)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.state.unlock() }
+                }
+            }
+            .store(in: &bag)
+    }
+
+    private func setupLockOverlay() {
+        lockOverlay.backgroundColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.97)
+        lockOverlay.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(lockOverlay)
+
+        let icon = UIImageView(image: UIImage(systemName: "lock.fill"))
+        icon.tintColor = .white
+        icon.contentMode = .scaleAspectFit
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 44, weight: .medium)
+
+        let label = UILabel()
+        label.text = "WF Desk bloqueado"
+        label.font = .systemFont(ofSize: 22, weight: .bold)
+        label.textColor = .white
+
+        var config = UIButton.Configuration.filled()
+        config.title = "Desbloquear"
+        config.image = UIImage(systemName: "faceid")
+        config.imagePadding = 8
+        config.cornerStyle = .capsule
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.state.unlock() })
+
+        let stack = UIStackView(arrangedSubviews: [icon, label, button])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 18
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        lockOverlay.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            lockOverlay.topAnchor.constraint(equalTo: view.topAnchor),
+            lockOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            lockOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            lockOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.centerXAnchor.constraint(equalTo: lockOverlay.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: lockOverlay.centerYAnchor),
+        ])
+        lockOverlay.isHidden = true
     }
 
     private func updateStatus(connected: Bool, size: CGSize) {
@@ -119,7 +180,7 @@ final class TouchpadViewController: UIViewController {
     }
 
     private func showSettings() {
-        guard presentedViewController == nil else { return }
+        guard presentedViewController == nil, !state.locked else { return }
         keyInput.resignFirstResponder()
         let host = UIHostingController(rootView: PhoneSettingsView().environmentObject(state))
         host.modalPresentationStyle = .pageSheet
@@ -149,18 +210,22 @@ final class TouchpadViewController: UIViewController {
     }
 }
 
-/// Área sensível ao toque que funciona como touchpad de notebook.
+/// Área sensível ao toque que funciona como o trackpad de um Mac.
 final class TouchpadView: UIView, UIGestureRecognizerDelegate {
     var onMove: ((CGSize) -> Void)?
     var onClick: (() -> Void)?
+    var onRightClick: (() -> Void)?
     var onScroll: ((CGSize) -> Void)?
-    var onPressBegan: (() -> Void)?
-    var onPressEnded: (() -> Void)?
+    var onDragBegan: (() -> Void)?
+    var onDragEnded: (() -> Void)?
 
     private var lastPan = CGPoint.zero
     private var lastScroll = CGPoint.zero
     private var lastPress = CGPoint.zero
-    private var pressing = false
+    private var lastThree = CGPoint.zero
+    private var lastTapDate = Date.distantPast
+    private var dragging = false        // arrasto ativo (qualquer gesto)
+    private var tapDragging = false     // toque + arraste
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -180,17 +245,23 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
         isMultipleTouchEnabled = true
 
         let hint = UILabel()
-        hint.text = "Deslize para mover o cursor\nToque para clicar\nDois dedos para rolar\nSegure e arraste para mover janelas e widgets"
+        hint.text = """
+        Deslize para mover o cursor
+        Toque para clicar • Dois dedos tocando = clique direito
+        Dois dedos deslizando = rolar
+        Toque e arraste, segure e arraste
+        ou três dedos = arrastar janelas e widgets
+        """
         hint.numberOfLines = 0
         hint.textAlignment = .center
-        hint.font = .systemFont(ofSize: 14)
+        hint.font = .systemFont(ofSize: 13)
         hint.textColor = UIColor(white: 1, alpha: 0.3)
         hint.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hint)
         NSLayoutConstraint.activate([
             hint.centerXAnchor.constraint(equalTo: centerXAnchor),
             hint.centerYAnchor.constraint(equalTo: centerYAnchor),
-            hint.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 20),
+            hint.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 16),
         ])
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -202,15 +273,23 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
         scroll.maximumNumberOfTouches = 2
         scroll.delegate = self
 
+        let three = UIPanGestureRecognizer(target: self, action: #selector(handleThreeFinger(_:)))
+        three.minimumNumberOfTouches = 3
+        three.maximumNumberOfTouches = 3
+        three.delegate = self
+
         let press = UILongPressGestureRecognizer(target: self, action: #selector(handlePress(_:)))
-        press.minimumPressDuration = 0.35
+        press.minimumPressDuration = 0.3
         press.allowableMovement = 12
         press.delegate = self
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.require(toFail: press)
 
-        [pan, scroll, press, tap].forEach { addGestureRecognizer($0) }
+        let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap(_:)))
+        twoFingerTap.numberOfTouchesRequired = 2
+
+        [pan, scroll, three, press, tap, twoFingerTap].forEach { addGestureRecognizer($0) }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -218,19 +297,40 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
         true
     }
 
+    private func beginDrag() {
+        guard !dragging else { return }
+        dragging = true
+        onDragBegan?()
+    }
+
+    private func endDrag() {
+        guard dragging else { return }
+        dragging = false
+        onDragEnded?()
+    }
+
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
-        if pressing { return }
         let t = g.translation(in: self)
         switch g.state {
         case .began:
             lastPan = t
+            // Toque e, logo em seguida, arraste = arrastar (como no trackpad do Mac).
+            if Date().timeIntervalSince(lastTapDate) < 0.35 && !dragging {
+                tapDragging = true
+                beginDrag()
+            }
         case .changed:
+            if dragging && !tapDragging { return } // arrasto controlado por outro gesto
             let v = g.velocity(in: self)
-            let gain = 1.6 + min(hypot(v.x, v.y) / 600, 3.0) // aceleração: rápido = vai mais longe
+            let gain: CGFloat = tapDragging ? 2.2 : 1.6 + min(hypot(v.x, v.y) / 600, 3.0)
             onMove?(CGSize(width: (t.x - lastPan.x) * gain, height: (t.y - lastPan.y) * gain))
             lastPan = t
         default:
             lastPan = .zero
+            if tapDragging {
+                tapDragging = false
+                endDrag()
+            }
         }
     }
 
@@ -247,28 +347,45 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    @objc private func handleThreeFinger(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: self)
+        switch g.state {
+        case .began:
+            lastThree = t
+            beginDrag()
+        case .changed:
+            onMove?(CGSize(width: (t.x - lastThree.x) * 2.2, height: (t.y - lastThree.y) * 2.2))
+            lastThree = t
+        default:
+            lastThree = .zero
+            endDrag()
+        }
+    }
+
     @objc private func handlePress(_ g: UILongPressGestureRecognizer) {
         let p = g.location(in: self)
         switch g.state {
         case .began:
-            pressing = true
             lastPress = p
-            onPressBegan?()
+            beginDrag()
         case .changed:
             onMove?(CGSize(width: (p.x - lastPress.x) * 2.2, height: (p.y - lastPress.y) * 2.2))
             lastPress = p
         case .ended, .cancelled, .failed:
-            if pressing {
-                pressing = false
-                onPressEnded?()
-            }
+            if !tapDragging { endDrag() }
         default:
             break
         }
     }
 
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
-        if g.state == .ended { onClick?() }
+        guard g.state == .ended else { return }
+        lastTapDate = Date()
+        onClick?()
+    }
+
+    @objc private func handleTwoFingerTap(_ g: UITapGestureRecognizer) {
+        if g.state == .ended { onRightClick?() }
     }
 }
 

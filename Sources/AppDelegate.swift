@@ -43,8 +43,16 @@ final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
-        DesktopState.shared.saveSession()
+        DesktopState.shared.appDidEnterBackground()
     }
+
+    // Bloqueia de novo (se ativado) quando o app volta depois de um tempo fora.
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        DesktopState.shared.appWillEnterForeground()
+    }
+
+    // Retorno de um atalho (wfdesk://) — nada a fazer além de voltar ao app.
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {}
 }
 
 /// Tela do monitor: área de trabalho em resolução cheia (ex.: 1920×1080).
