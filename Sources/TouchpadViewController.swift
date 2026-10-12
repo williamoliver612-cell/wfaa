@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import Combine
 
 /// Tela do iPhone: touchpad, botões rápidos e teclado.
@@ -28,10 +29,10 @@ final class TouchpadViewController: UIViewController {
         header.spacing = 4
 
         let buttons = UIStackView(arrangedSubviews: [
-            makeButton("Iniciar", "square.grid.2x2") { [weak self] in self?.state.toggleStartMenu() },
+            makeButton("Launchpad", "square.grid.3x3.fill") { [weak self] in self?.state.toggleLaunchpad() },
             makeButton("Voltar", "chevron.left") { [weak self] in self?.state.goBackInFrontWindow() },
-            makeButton("Clique", "hand.tap") { [weak self] in self?.state.click() },
             makeButton("Teclado", "keyboard") { [weak self] in self?.toggleKeyboard() },
+            makeButton("Ajustes", "gearshape.fill") { [weak self] in self?.showSettings() },
         ])
         buttons.axis = .horizontal
         buttons.distribution = .fillEqually
@@ -86,6 +87,12 @@ final class TouchpadViewController: UIViewController {
             .sink { [weak self] connected, size in self?.updateStatus(connected: connected, size: size) }
             .store(in: &bag)
 
+        // "Ajustes do Sistema…" clicado no monitor abre os ajustes aqui no iPhone.
+        state.openPhoneSettings
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.showSettings() }
+            .store(in: &bag)
+
         // Abre o teclado sozinho quando um campo de texto é clicado no monitor.
         state.$keyboardTarget
             .removeDuplicates()
@@ -109,6 +116,16 @@ final class TouchpadViewController: UIViewController {
             statusLabel.text = "Conecte o iPhone a um monitor (adaptador USB-C → HDMI) para abrir a área de trabalho."
             statusLabel.textColor = UIColor(white: 0.7, alpha: 1)
         }
+    }
+
+    private func showSettings() {
+        guard presentedViewController == nil else { return }
+        keyInput.resignFirstResponder()
+        let host = UIHostingController(rootView: PhoneSettingsView().environmentObject(state))
+        host.modalPresentationStyle = .pageSheet
+        host.sheetPresentationController?.detents = [.large()]
+        host.overrideUserInterfaceStyle = .dark
+        present(host, animated: true)
     }
 
     private func toggleKeyboard() {
@@ -163,7 +180,7 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
         isMultipleTouchEnabled = true
 
         let hint = UILabel()
-        hint.text = "Deslize para mover o cursor\nToque para clicar\nDois dedos para rolar\nSegure e arraste para mover janelas"
+        hint.text = "Deslize para mover o cursor\nToque para clicar\nDois dedos para rolar\nSegure e arraste para mover janelas e widgets"
         hint.numberOfLines = 0
         hint.textAlignment = .center
         hint.font = .systemFont(ofSize: 14)

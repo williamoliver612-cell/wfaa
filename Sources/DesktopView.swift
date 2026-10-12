@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 extension View {
     /// Posiciona a view exatamente no retângulo (dentro de um ZStack alinhado em .topLeading).
@@ -17,27 +18,39 @@ struct DesktopView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                WallpaperView()
+                WallpaperView(choice: state.wallpaper, photo: state.wallpaperImage)
                     .frame(width: geo.size.width, height: geo.size.height)
 
-                ForEach(Array(state.apps.enumerated()), id: \.element.id) { index, app in
-                    DesktopIconView(app: app)
-                        .place(state.iconFrame(index))
+                ForEach(state.widgets) { item in
+                    WidgetView(item: item, editing: state.keyboardTarget == .note(item.id))
+                        .place(state.widgetFrame(item))
                 }
 
                 ForEach(state.windows) { window in
-                    WindowView(model: window, isActive: state.isFront(window))
+                    WindowView(model: window, isActive: state.isFront(window), pointer: state.pointer)
                         .zIndex(state.zIndex(of: window))
                 }
 
-                TaskbarView()
-                    .place(state.taskbarFrame)
-                    .zIndex(10_000)
+                DockView(pointer: state.pointer)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                    .opacity(state.launchpadOpen ? 0 : 1)
+                    .zIndex(9_000)
 
-                if state.startMenuOpen {
-                    StartMenuView()
-                        .place(state.startMenuFrame)
-                        .zIndex(10_001)
+                MenuBarView()
+                    .place(state.menuBarFrame)
+                    .zIndex(9_500)
+
+                if state.systemMenuOpen {
+                    SystemMenuView(pointer: state.pointer)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                        .zIndex(9_600)
+                }
+
+                if state.launchpadOpen {
+                    LaunchpadView(pointer: state.pointer)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                        .transition(.opacity.combined(with: .scale(scale: 1.04)))
+                        .zIndex(9_800)
                 }
 
                 CursorView(pointer: state.pointer)
@@ -53,52 +66,196 @@ struct DesktopView: View {
     }
 }
 
-struct WallpaperView: View {
+// MARK: - Barra de menus
+
+struct MenuBarView: View {
+    @EnvironmentObject var state: DesktopState
+
+    static let clockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "pt_BR")
+        f.dateFormat = "EEE d 'de' MMM   HH:mm"
+        return f
+    }()
+
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(hex: 0x0F172A), Color(hex: 0x1E1B4B), Color(hex: 0x312E81)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [Color(hex: 0x7C3AED).opacity(0.35), Color.clear],
-                           center: .bottomTrailing, startRadius: 0, endRadius: 900)
-            Text("WF Desk")
-                .font(.system(size: 120, weight: .black, design: .rounded))
-                .foregroundColor(Color.white.opacity(0.05))
+        HStack(spacing: 20) {
+            Text("WF")
+                .font(.system(size: 14, weight: .black, design: .rounded))
+                .frame(width: 38, height: 22)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(state.systemMenuOpen ? 0.25 : 0)))
+            Text(state.frontWindow?.app.name ?? "WF Desk")
+                .font(.system(size: 13, weight: .bold))
+            Spacer()
+            TimelineView(.periodic(from: Date(), by: 20)) { context in
+                HStack(spacing: 18) {
+                    batteryView
+                    Image(systemName: "wifi")
+                    Text(Self.clockFormatter.string(from: context.date).capitalized)
+                }
+            }
+        }
+        .font(.system(size: 13, weight: .medium))
+        .foregroundColor(.white)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.ultraThinMaterial)
+        .background(Color.black.opacity(0.2))
+    }
+
+    private var batteryView: some View {
+        let level = UIDevice.current.batteryLevel
+        let charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
+        let symbol: String
+        if charging { symbol = "battery.100.bolt" }
+        else if level < 0 || level > 0.75 { symbol = "battery.100" }
+        else if level > 0.5 { symbol = "battery.75" }
+        else if level > 0.25 { symbol = "battery.50" }
+        else if level > 0.1 { symbol = "battery.25" }
+        else { symbol = "battery.0" }
+        return HStack(spacing: 5) {
+            if level >= 0 { Text("\(Int(level * 100))%").font(.system(size: 12)) }
+            Image(systemName: symbol).font(.system(size: 15))
         }
     }
 }
 
-struct AppGlyph: View {
-    let app: DeskApp
-    let size: CGFloat
+struct SystemMenuView: View {
+    @EnvironmentObject var state: DesktopState
+    @ObservedObject var pointer: PointerModel
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-            .fill(LinearGradient(colors: [app.color, app.color.opacity(0.75)], startPoint: .top, endPoint: .bottom))
-            .frame(width: size, height: size)
-            .overlay(
-                Image(systemName: app.symbol)
-                    .font(.system(size: size * 0.45, weight: .semibold))
+        let m = state.systemMenuFrame
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return ZStack(alignment: .topLeading) {
+            shape.fill(.regularMaterial)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5))
+                .shadow(color: Color.black.opacity(0.4), radius: 20, y: 10)
+                .place(m)
+            ForEach(state.systemMenuEntries()) { placed in
+                if placed.item.isSeparator {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.15))
+                        .frame(height: 1)
+                        .padding(.horizontal, 6)
+                        .place(placed.rect)
+                } else {
+                    let hovered = placed.rect.contains(pointer.position)
+                    HStack(spacing: 8) {
+                        Image(systemName: placed.item.symbol).frame(width: 18)
+                        Text(placed.item.title)
+                        Spacer()
+                    }
+                    .font(.system(size: 13))
                     .foregroundColor(.white)
-            )
-            .shadow(color: Color.black.opacity(0.35), radius: 4, y: 2)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(hovered ? Color.accentColor : Color.clear))
+                    .place(placed.rect)
+                }
+            }
+        }
     }
 }
 
-struct DesktopIconView: View {
-    let app: DeskApp
+// MARK: - Dock
+
+struct DockView: View {
+    @EnvironmentObject var state: DesktopState
+    @ObservedObject var pointer: PointerModel
 
     var body: some View {
-        VStack(spacing: 6) {
-            AppGlyph(app: app, size: 56)
-            Text(app.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.white)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .shadow(color: Color.black.opacity(0.7), radius: 2, y: 1)
+        let d = state.dockFrame
+        let items = state.dockPlaced()
+        let p = pointer.position
+        let near = p.y > d.minY - 30 && p.x > d.minX - 40 && p.x < d.maxX + 40
+        let hovered = near ? items.first(where: { $0.item != .separator && $0.rect.insetBy(dx: -M.dockSpacing / 2, dy: -M.dockPad).contains(p) }) : nil
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+
+        return ZStack(alignment: .topLeading) {
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+                .shadow(color: Color.black.opacity(0.3), radius: 20, y: 8)
+                .place(d)
+
+            ForEach(items) { placed in
+                let r = placed.rect
+                let scale = magnification(for: r, pointer: p, near: near)
+                switch placed.item {
+                case .separator:
+                    Rectangle().fill(Color.white.opacity(0.25)).place(r)
+                case .launchpad:
+                    LaunchpadIcon(size: M.dockIcon)
+                        .scaleEffect(scale, anchor: .bottom)
+                        .place(r)
+                case .app(let id):
+                    if let a = state.app(id) {
+                        AppIconView(app: a, size: M.dockIcon)
+                            .scaleEffect(scale, anchor: .bottom)
+                            .place(r)
+                        if state.isRunning(id) {
+                            Circle()
+                                .fill(Color.white.opacity(0.85))
+                                .place(CGRect(x: r.midX - 2, y: d.maxY - 7, width: 4, height: 4))
+                        }
+                    }
+                }
+            }
+
+            if let h = hovered {
+                Text(dockLabel(h.item))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(.regularMaterial))
+                    .fixedSize()
+                    .frame(width: 240, height: 28)
+                    .offset(x: h.rect.midX - 120, y: d.minY - M.dockIcon * 0.6 - 30)
+            }
         }
-        .padding(.top, 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func magnification(for r: CGRect, pointer p: CGPoint, near: Bool) -> CGFloat {
+        guard near else { return 1 }
+        let distance = abs(p.x - r.midX)
+        return 1 + 0.55 * max(0, 1 - distance / 150)
+    }
+
+    private func dockLabel(_ item: DockItem) -> String {
+        switch item {
+        case .launchpad: return "Launchpad"
+        case .app(let id): return state.app(id)?.name ?? ""
+        case .separator: return ""
+        }
+    }
+}
+
+// MARK: - Launchpad
+
+struct LaunchpadView: View {
+    @EnvironmentObject var state: DesktopState
+    @ObservedObject var pointer: PointerModel
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Rectangle().fill(.ultraThinMaterial)
+            Color.black.opacity(0.25)
+            ForEach(state.launchpadPlaced()) { placed in
+                let hovered = placed.rect.insetBy(dx: 20, dy: 10).contains(pointer.position)
+                VStack(spacing: 10) {
+                    AppIconView(app: placed.item, size: M.launchIcon)
+                        .scaleEffect(hovered ? 1.06 : 1)
+                    Text(placed.item.name)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .shadow(color: Color.black.opacity(0.5), radius: 2, y: 1)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .place(placed.rect)
+            }
+        }
     }
 }
 
@@ -113,257 +270,141 @@ struct WebContainer: UIViewRepresentable {
 struct WindowView: View {
     @ObservedObject var model: WindowModel
     let isActive: Bool
+    let pointer: PointerModel
+    @State private var appeared = false
 
     var body: some View {
         let f = model.frame
-        let radius: CGFloat = model.isMaximized ? 0 : 10
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return VStack(spacing: 0) {
-            titleBar
-            toolbar
+            TitleBarView(model: model, isActive: isActive, pointer: pointer)
+                .frame(height: M.titleBar)
             WebContainer(webView: model.webView)
                 .background(Color.white)
         }
         .frame(width: f.width, height: f.height)
-        .background(Color(hex: 0x1C1C22))
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .stroke(Color.white.opacity(isActive ? 0.28 : 0.10), lineWidth: 1)
-        )
+        .background(Color(hex: 0x1E1E1E))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
         .overlay(alignment: .bottomTrailing) {
             if !model.isMaximized {
-                Image(systemName: "arrow.down.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(Color.gray)
-                    .frame(width: L.resize, height: L.resize)
+                Color.clear.frame(width: M.resize, height: M.resize)
             }
         }
-        .shadow(color: Color.black.opacity(isActive ? 0.55 : 0.3), radius: isActive ? 24 : 12, y: 8)
+        .shadow(color: Color.black.opacity(isActive ? 0.5 : 0.28), radius: isActive ? 30 : 16, y: isActive ? 14 : 8)
+        .scaleEffect(model.isMinimized ? 0.2 : (appeared ? 1 : 0.94), anchor: model.isMinimized ? .bottom : .center)
+        .opacity(model.isMinimized ? 0 : (appeared ? 1 : 0))
         .offset(x: f.minX, y: f.minY)
-        .opacity(model.isMinimized ? 0 : 1)
-    }
-
-    private var titleBar: some View {
-        HStack(spacing: 0) {
-            Image(systemName: model.app.symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(model.app.color)
-                .frame(width: 38, height: L.titleBar)
-            Text(model.title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color.white.opacity(isActive ? 0.95 : 0.6))
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            control("minus")
-            control(model.isMaximized ? "square.on.square" : "square")
-            control("xmark")
+        .onAppear {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { appeared = true }
         }
-        .frame(height: L.titleBar)
-        .background(Color(hex: isActive ? 0x26262E : 0x1E1E24))
     }
+}
 
-    private func control(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 12))
-            .foregroundColor(.white)
-            .frame(width: L.control, height: L.titleBar)
-    }
+struct TitleBarView: View {
+    @ObservedObject var model: WindowModel
+    let isActive: Bool
+    let pointer: PointerModel
 
-    private var toolbar: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: 8)
+    var body: some View {
+        let f = model.frame
+        let origin = CGPoint(x: f.minX, y: f.minY)
+        func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -origin.x, dy: -origin.y) }
+
+        return ZStack(alignment: .topLeading) {
+            Color(hex: isActive ? 0x2C2C2E : 0x232325)
+                .frame(width: f.width, height: M.titleBar)
+            Rectangle()
+                .fill(Color.black.opacity(0.5))
+                .place(CGRect(x: 0, y: M.titleBar - 1, width: f.width, height: 1))
+
+            TrafficLights(frame: f, isActive: isActive, pointer: pointer)
+                .place(local(WinGeo.lights(f)))
+
             navButton("chevron.left", enabled: model.canGoBack)
-            Color.clear.frame(width: 4)
+                .place(local(WinGeo.back(f)))
             navButton("chevron.right", enabled: model.canGoForward)
-            Color.clear.frame(width: 4)
-            navButton(model.isLoading ? "xmark" : "arrow.clockwise", enabled: true)
-            Color.clear.frame(width: 12)
+                .place(local(WinGeo.forward(f)))
+
             addressField
-            Color.clear.frame(width: 12)
+                .place(local(WinGeo.address(f)))
+
+            Image(systemName: model.isLoading ? "xmark" : "arrow.clockwise")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.7))
+                .place(local(WinGeo.reload(f)))
         }
-        .frame(height: L.toolbar)
-        .background(Color(hex: 0x1C1C22))
+        .frame(width: f.width, height: M.titleBar, alignment: .topLeading)
     }
 
     private func navButton(_ symbol: String, enabled: Bool) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundColor(Color.white.opacity(enabled ? 0.9 : 0.3))
-            .frame(width: 32, height: 32)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(Color.white.opacity(enabled ? 0.85 : 0.25))
     }
 
     private var addressField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: model.isEditingAddress ? "magnifyingglass" : "lock.fill")
-                .font(.system(size: 11))
-                .foregroundColor(Color.white.opacity(0.5))
-            if model.isEditingAddress {
+        let editing = model.isEditingAddress
+        return HStack(spacing: 7) {
+            if editing {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color.white.opacity(0.5))
                 HStack(spacing: 0) {
                     Text(model.addressText.isEmpty ? " " : model.addressText)
                         .truncationMode(.head)
-                        .background(model.addressReplaceOnType ? Color.accentColor.opacity(0.45) : Color.clear)
+                        .background(model.addressReplaceOnType ? Color.accentColor.opacity(0.5) : Color.clear)
                     if !model.addressReplaceOnType {
-                        Rectangle().fill(Color.white).frame(width: 2, height: 16)
+                        Rectangle().fill(Color.accentColor).frame(width: 2, height: 16)
                     }
                 }
+                Spacer(minLength: 30)
             } else {
+                Spacer(minLength: 0)
+                AppIconView(app: model.app, size: 16)
                 Text(model.displayAddress)
+                    .foregroundColor(Color.white.opacity(0.9))
+                Spacer(minLength: 30)
             }
-            Spacer(minLength: 0)
         }
         .font(.system(size: 13))
         .foregroundColor(.white)
         .lineLimit(1)
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity)
-        .frame(height: 32)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(model.isEditingAddress ? 0.14 : 0.08)))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(model.isEditingAddress ? Color.accentColor : Color.clear, lineWidth: 1.5)
-        )
-    }
-}
-
-// MARK: - Barra de tarefas
-
-struct TaskbarView: View {
-    @EnvironmentObject var state: DesktopState
-
-    var body: some View {
-        let bar = state.taskbarFrame
-        return ZStack(alignment: .topLeading) {
-            Rectangle()
-                .fill(Color(hex: 0x0B0B12).opacity(0.9))
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-                }
-                .frame(width: bar.width, height: bar.height)
-
-            StartButtonGlyph(open: state.startMenuOpen)
-                .place(local(state.startButtonFrame, in: bar))
-
-            ForEach(Array(state.windows.enumerated()), id: \.element.id) { index, window in
-                TaskButton(model: window, active: state.isFront(window))
-                    .place(local(state.taskButtonFrame(index), in: bar))
-            }
-
-            ClockView()
-                .frame(width: 120, height: bar.height)
-                .offset(x: bar.width - 136, y: 0)
-        }
-        .frame(width: bar.width, height: bar.height, alignment: .topLeading)
-    }
-
-    private func local(_ r: CGRect, in bar: CGRect) -> CGRect {
-        r.offsetBy(dx: -bar.minX, dy: -bar.minY)
-    }
-}
-
-struct StartButtonGlyph: View {
-    let open: Bool
-    var body: some View {
-        Image(systemName: "square.grid.2x2.fill")
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundColor(Color(hex: 0x60A5FA))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(open ? 0.2 : 0.06)))
-    }
-}
-
-struct TaskButton: View {
-    @ObservedObject var model: WindowModel
-    let active: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            AppGlyph(app: model.app, size: 24)
-            Text(model.title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.white)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8)
+        .padding(.leading, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.white.opacity(active ? 0.16 : (model.isMinimized ? 0.03 : 0.08)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(editing ? 0.14 : 0.08)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(editing ? Color.accentColor : Color.clear, lineWidth: 2)
         )
-        .overlay(alignment: .bottom) {
-            Capsule()
-                .fill(active ? Color.accentColor : Color.white.opacity(0.4))
-                .frame(width: active ? 40 : 16, height: 3)
-        }
     }
 }
 
-struct ClockView: View {
-    var body: some View {
-        TimelineView(.periodic(from: Date(), by: 15)) { context in
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(context.date, style: .time)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(context.date, format: .dateTime.day().month(.twoDigits).year())
-                    .font(.system(size: 11))
-            }
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-        }
-    }
-}
-
-// MARK: - Menu Iniciar
-
-struct StartMenuView: View {
-    @EnvironmentObject var state: DesktopState
+/// Botões vermelho, amarelo e verde. Os símbolos aparecem quando o cursor passa por cima.
+struct TrafficLights: View {
+    let frame: CGRect
+    let isActive: Bool
+    @ObservedObject var pointer: PointerModel
 
     var body: some View {
-        let m = state.startMenuFrame
-        return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(hex: 0x16161F).opacity(0.97))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color.white.opacity(0.1), lineWidth: 1)
-                )
-                .frame(width: m.width, height: m.height)
-
-            Text("Aplicativos")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.white)
-                .offset(x: 30, y: 26)
-
-            ForEach(Array(state.apps.enumerated()), id: \.element.id) { index, app in
-                VStack(spacing: 8) {
-                    AppGlyph(app: app, size: 48)
-                    Text(app.name)
-                        .font(.system(size: 12))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
+        let hovering = WinGeo.lights(frame).insetBy(dx: -4, dy: -4).contains(pointer.position)
+        let colors: [UInt32] = [0xFF5F57, 0xFEBC2E, 0x28C840]
+        let symbols = ["xmark", "minus", "plus"]
+        return HStack(spacing: 8) {
+            ForEach(0..<3, id: \.self) { i in
+                ZStack {
+                    Circle()
+                        .fill(isActive || hovering ? Color(hex: colors[i]) : Color(hex: 0x4D4D50))
+                    if hovering {
+                        Image(systemName: symbols[i])
+                            .font(.system(size: 7, weight: .black))
+                            .foregroundColor(Color.black.opacity(0.55))
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .place(local(state.startItemFrame(index)))
+                .frame(width: 12, height: 12)
             }
-
-            HStack(spacing: 8) {
-                Image(systemName: "power")
-                Text("Fechar todas as janelas")
-            }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
-            .place(local(state.startCloseAllFrame))
         }
-        .frame(width: m.width, height: m.height, alignment: .topLeading)
-        .shadow(color: Color.black.opacity(0.5), radius: 30, y: 10)
-    }
-
-    private func local(_ r: CGRect) -> CGRect {
-        let m = state.startMenuFrame
-        return r.offsetBy(dx: -m.minX, dy: -m.minY)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -391,11 +432,11 @@ struct CursorView: View {
 
     var body: some View {
         ArrowShape()
-            .fill(Color.white)
-            .overlay(ArrowShape().stroke(Color.black, lineWidth: 1.4))
+            .fill(Color.black)
+            .overlay(ArrowShape().stroke(Color.white, lineWidth: 1.6))
             .frame(width: 17, height: 25)
-            .scaleEffect(pointer.pressed ? 0.82 : 1, anchor: .topLeading)
-            .shadow(color: Color.black.opacity(0.4), radius: 2, x: 1, y: 2)
+            .scaleEffect(pointer.pressed ? 0.85 : 1, anchor: .topLeading)
+            .shadow(color: Color.black.opacity(0.35), radius: 2, x: 0, y: 1.5)
             .offset(x: pointer.position.x, y: pointer.position.y)
             .allowsHitTesting(false)
     }

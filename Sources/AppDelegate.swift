@@ -36,6 +36,15 @@ final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
     }
+
+    // Salva a sessão sempre que o app sai da tela.
+    func sceneWillResignActive(_ scene: UIScene) {
+        DesktopState.shared.saveSession()
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        DesktopState.shared.saveSession()
+    }
 }
 
 /// Tela do monitor: área de trabalho em resolução cheia (ex.: 1920×1080).

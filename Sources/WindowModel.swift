@@ -25,9 +25,14 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
     @Published var isLoading = false
 
     var restoreFrame: CGRect
+    /// Endereço atual, para salvar a sessão.
+    var currentURLString: String {
+        if let url = webView.url, url.scheme == "http" || url.scheme == "https" { return url.absoluteString }
+        return addressText.hasPrefix("http") ? addressText : app.url.absoluteString
+    }
     private var bag = Set<AnyCancellable>()
 
-    init(app: DeskApp, frame: CGRect, maximized: Bool) {
+    init(app: DeskApp, frame: CGRect, maximized: Bool, url startURL: URL? = nil) {
         self.app = app
         self.frame = frame
         self.restoreFrame = frame
@@ -51,9 +56,10 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        addressText = app.url.absoluteString
+        let first = startURL ?? app.url
+        addressText = first.absoluteString
         observeWebView()
-        webView.load(URLRequest(url: app.url))
+        webView.load(URLRequest(url: first))
     }
 
     private func observeWebView() {
