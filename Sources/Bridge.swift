@@ -24,11 +24,12 @@ enum Bridge {
             run {
                 let path = str("path")
                 let items = try (path == FileService.trashName ? FileService.listTrash() : FileService.list(path))
-                return ["path": path, "items": items]
+                return ["path": path, "items": items] as [String: Any]
             }
         case "search":
             let tag = str("tag")
-            ok(["path": "", "items": FileService.search(query: str("query"), tag: tag.isEmpty ? nil : tag)])
+            let found: [String: Any] = ["path": "", "items": FileService.search(query: str("query"), tag: tag.isEmpty ? nil : tag)]
+            ok(found)
         case "mkdir":
             run { try FileService.makeFolder(in: str("path"), name: str("name")) }
         case "rename":
