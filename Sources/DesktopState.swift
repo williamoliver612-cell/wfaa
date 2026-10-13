@@ -1156,12 +1156,34 @@ final class DesktopState: ObservableObject {
     /// Salva o desenho como imagem em Arquivos › Desenhos.
     func saveDrawing() {
         let size = screenSize
-        let renderer = ImageRenderer(content:
-            DrawingCanvas(strokes: draw.strokes)
-                .frame(width: size.width, height: size.height)
-                .background(Color(hex: 0x111114)))
-        renderer.scale = 1
-        guard let png = renderer.uiImage?.pngData() else {
+        let strokes = draw.strokes
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor(red: 0x11 / 255, green: 0x11 / 255, blue: 0x14 / 255, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            for stroke in strokes {
+                guard let first = stroke.points.first else { continue }
+                let c = stroke.color
+                let color = UIColor(red: CGFloat((c >> 16) & 0xFF) / 255, green: CGFloat((c >> 8) & 0xFF) / 255,
+                                    blue: CGFloat(c & 0xFF) / 255, alpha: 1)
+                if stroke.points.count == 1 {
+                    color.setFill()
+                    UIBezierPath(ovalIn: CGRect(x: first.x - stroke.width / 2, y: first.y - stroke.width / 2,
+                                                width: stroke.width, height: stroke.width)).fill()
+                    continue
+                }
+                let path = UIBezierPath()
+                path.move(to: first)
+                for p in stroke.points.dropFirst() { path.addLine(to: p) }
+                path.lineWidth = stroke.width
+                path.lineCapStyle = .round
+                path.lineJoinStyle = .round
+                color.setStroke()
+                path.stroke()
+            }
+        }
+        guard let png = image.pngData() else {
             showToast("Não foi possível salvar o desenho")
             return
         }
