@@ -29,6 +29,8 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
     @Published var isMaximized: Bool
     @Published var isMinimized = false
     @Published var isFullScreen = false
+    /// Encaixada numa metade/quarto da tela.
+    var isTiled = false
     @Published var space: Int = 0
     @Published var title: String
     @Published var addressText = ""
@@ -341,6 +343,24 @@ final class WindowModel: NSObject, ObservableObject, Identifiable, WKNavigationD
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
+    }
+
+    // Câmera e microfone do iPhone para videochamadas (Meet, Zoom, Teams...).
+    static let callHosts = ["meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com",
+                            "web.whatsapp.com", "meet.jit.si", "whereby.com", "discord.com", "app.slack.com",
+                            "web.skype.com", "messenger.com", "facebook.com", "instagram.com"]
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let host = origin.host.lowercased()
+        let allowed = WindowModel.callHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+        if allowed {
+            decisionHandler(.grant)
+        } else {
+            decisionHandler(.deny)
+            DesktopState.shared.showToast("\(host) pediu a câmera/microfone. Só sites de videochamada conhecidos têm acesso.")
+        }
     }
 
     // Links que abririam nova janela abrem numa nova aba.

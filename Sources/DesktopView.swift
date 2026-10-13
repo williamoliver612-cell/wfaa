@@ -39,6 +39,17 @@ struct DesktopView: View {
                         .zIndex(state.zIndex(of: window))
                 }
 
+                if let preview = state.snapPreview {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(state.accent.opacity(0.18))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(state.accent.opacity(0.8), lineWidth: 2))
+                        .place(preview)
+                        .allowsHitTesting(false)
+                        .zIndex(8_400)
+                }
+
                 DrawingLayer(draw: state.draw)
                     .frame(width: full.width, height: full.height, alignment: .topLeading)
                     .allowsHitTesting(false)
@@ -54,6 +65,20 @@ struct DesktopView: View {
                             .frame(width: full.width, height: full.height, alignment: .topLeading)
                             .transition(.opacity.combined(with: .scale(scale: 1.04)))
                             .zIndex(9_400)
+                    }
+
+                    if state.panel == .control {
+                        ControlCenterView()
+                            .place(state.controlPanelFrame)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .zIndex(9_500)
+                    }
+
+                    if state.panel == .notifications {
+                        NotificationCenterView()
+                            .place(state.notificationPanelFrame)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .zIndex(9_500)
                     }
 
                     if let menu = state.popup {
@@ -127,6 +152,7 @@ struct ChromeLayer: View {
 
 struct MenuBarView: View {
     @EnvironmentObject var state: DesktopState
+    @ObservedObject private var net = NetworkStatus.shared
 
     static let clockFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -174,16 +200,30 @@ struct MenuBarView: View {
             }
 
             TimelineView(.periodic(from: Date(), by: 20)) { context in
-                HStack(spacing: 18) {
+                ZStack(alignment: .topLeading) {
                     batteryView
-                    Image(systemName: "wifi")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .place(state.batteryFrame)
+                    Image(systemName: net.symbol)
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .place(state.networkIconFrame)
+                    Image(systemName: "switch.2")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(fg.opacity(state.panel == .control ? 0.2 : 0)))
+                        .place(state.controlButtonFrame)
                     Text(Self.clockFormatter.string(from: context.date).capitalized)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(fg.opacity(state.panel == .notifications ? 0.2 : 0)))
+                        .place(state.clockFrame)
                 }
                 .font(Typo.f(13, .medium))
                 .foregroundColor(fg)
-                .frame(width: 420, height: bar.height, alignment: .trailing)
+                .frame(width: bar.width, height: bar.height, alignment: .topLeading)
             }
-            .offset(x: bar.width - 432)
         }
         .frame(width: bar.width, height: bar.height, alignment: .topLeading)
     }
@@ -714,6 +754,9 @@ struct HelpPanel: View {
         ("arrow.up.and.down", "Deslizar dois dedos", "Rolar a página"),
         ("hand.draw", "Tocar e arrastar / segurar / três dedos", "Arrastar janelas e widgets"),
         ("arrow.up.left.and.arrow.down.right", "Botão verde", "Tela cheia (cursor no topo mostra os menus)"),
+        ("arrow.left.and.right", "Arrastar bordas ou cantos", "Redimensionar a janela"),
+        ("rectangle.lefthalf.filled", "Arrastar até a borda", "Encaixar: metade, canto ou topo = ampliar"),
+        ("switch.2", "Ícone ao lado do relógio", "Central de Controle (clique no relógio = notificações)"),
         ("gamecontroller", "Controle de jogo", "Analógico move o cursor, A clica, B volta, X = clique direito"),
     ]
     private let keys: [(String, String)] = [
@@ -848,6 +891,16 @@ struct CursorView: View {
                     .rotationEffect(.degrees(180))
                     .frame(width: 24, height: 24)
                     .offset(x: pointer.position.x - 2, y: pointer.position.y - 2)
+            } else if pointer.shape != .arrow {
+                Image(systemName: Self.symbol(pointer.shape))
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(.black)
+                    .shadow(color: .white, radius: 0, x: 1, y: 0)
+                    .shadow(color: .white, radius: 0, x: -1, y: 0)
+                    .shadow(color: .white, radius: 0, x: 0, y: 1)
+                    .shadow(color: .white, radius: 0, x: 0, y: -1)
+                    .frame(width: 28, height: 28)
+                    .offset(x: pointer.position.x - 14, y: pointer.position.y - 14)
             } else {
                 ArrowShape()
                     .fill(Color.black)
@@ -859,5 +912,15 @@ struct CursorView: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    static func symbol(_ shape: CursorShape) -> String {
+        switch shape {
+        case .resizeH: return "arrow.left.and.right"
+        case .resizeV: return "arrow.up.and.down"
+        case .resizeNWSE: return "arrow.up.left.and.arrow.down.right"
+        case .resizeNESW: return "arrow.up.right.and.arrow.down.left"
+        case .arrow: return "cursorarrow"
+        }
     }
 }

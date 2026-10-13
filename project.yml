@@ -14,14 +14,17 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: WF Desk
-        CFBundleShortVersionString: "0.4.0"
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: "0.5.0"
+        CFBundleVersion: "5"
         CFBundleURLTypes:
           - CFBundleURLName: com.wfcode.wfdesk
             CFBundleURLSchemes:
               - wfdesk
         NSFaceIDUsageDescription: Usado para desbloquear o WF Desk.
         NSPhotoLibraryUsageDescription: Usado para escolher o papel de parede.
+        NSCameraUsageDescription: Usada para videochamadas (Meet, Zoom, Teams) na tela grande.
+        NSMicrophoneUsageDescription: Usado para videochamadas e reuniões na tela grande.
+        NSBluetoothAlwaysUsageDescription: Usado para mostrar se o Bluetooth está ligado na Central de Controle.
         NSAppleMusicUsageDescription: Usado pelo widget Música para mostrar e controlar o que está tocando.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
@@ -42,5 +45,5 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
-        MARKETING_VERSION: "0.4.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "0.5.0"
+        CURRENT_PROJECT_VERSION: "5"

@@ -2,6 +2,7 @@ import UIKit
 import SwiftUI
 import Combine
 import UniformTypeIdentifiers
+import MediaPlayer
 
 /// Tela do iPhone: touchpad, botões rápidos, teclado e modo desenho.
 final class TouchpadViewController: UIViewController, UIDocumentPickerDelegate {
@@ -98,6 +99,13 @@ final class TouchpadViewController: UIViewController, UIDocumentPickerDelegate {
 
         keyInput.onText = { [weak self] text in self?.state.typeText(text) }
         keyInput.onDelete = { [weak self] in self?.state.deleteBackward() }
+
+        // Controle de volume invisível, usado pelo controle "Som" da Central de Controle.
+        let volumeView = MPVolumeView(frame: CGRect(x: -200, y: -200, width: 100, height: 40))
+        volumeView.alpha = 0.01
+        volumeView.isUserInteractionEnabled = false
+        view.addSubview(volumeView)
+        SystemVolume.shared.attach(volumeView)
 
         setupLockOverlay()
         bindState()

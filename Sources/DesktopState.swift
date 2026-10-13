@@ -19,10 +19,62 @@ enum KeyboardTarget: Equatable {
     }
 }
 
+/// Formato do cursor (seta ou setas de redimensionar).
+enum CursorShape { case arrow, resizeH, resizeV, resizeNWSE, resizeNESW }
+
+/// Bordas usadas ao redimensionar uma janela.
+struct ResizeEdges: Equatable {
+    var left = false, right = false, top = false, bottom = false
+    var any: Bool { left || right || top || bottom }
+    var shape: CursorShape {
+        if (left && top) || (right && bottom) { return .resizeNWSE }
+        if (right && top) || (left && bottom) { return .resizeNESW }
+        if left || right { return .resizeH }
+        if top || bottom { return .resizeV }
+        return .arrow
+    }
+}
+
+/// Encaixe de janelas (arrastar até as bordas da tela).
+enum SnapZone { case left, right, topLeft, topRight, bottomLeft, bottomRight, full }
+
+enum PanelKind { case control, notifications }
+enum ControlSlider { case brightness, volume }
+
+/// Medidas da Central de Controle (coordenadas internas do painel).
+enum ControlGeo {
+    static let size = CGSize(width: 340, height: 452)
+    static let connectivity = CGRect(x: 14, y: 14, width: 156, height: 150)
+    static let dnd = CGRect(x: 178, y: 14, width: 148, height: 71)
+    static let appearance = CGRect(x: 178, y: 93, width: 148, height: 71)
+    static let brightnessBlock = CGRect(x: 14, y: 176, width: 312, height: 60)
+    static let volumeBlock = CGRect(x: 14, y: 246, width: 312, height: 60)
+    static func track(_ block: CGRect) -> CGRect { CGRect(x: block.minX + 14, y: block.minY + 32, width: block.width - 28, height: 18) }
+    static let mediaBlock = CGRect(x: 14, y: 316, width: 312, height: 64)
+    static func mediaButton(_ i: Int) -> CGRect { CGRect(x: 14 + 312 - 118 + CGFloat(i) * 38, y: 316 + 16, width: 32, height: 32) }
+    static func bottomButton(_ i: Int) -> CGRect {
+        let w: CGFloat = (312 - 18) / 4
+        return CGRect(x: 14 + CGFloat(i) * (w + 6), y: 392, width: w, height: 46)
+    }
+}
+
+/// Medidas da Central de Notificações (coordenadas internas do painel).
+enum NotifGeo {
+    static let width: CGFloat = 370
+    static let header: CGFloat = 52
+    static let row: CGFloat = 62
+    static let gap: CGFloat = 8
+    static func clearButton(_ w: CGFloat) -> CGRect { CGRect(x: w - 110, y: 13, width: 96, height: 26) }
+    static func rowRect(_ i: Int, _ w: CGFloat) -> CGRect {
+        CGRect(x: 12, y: header + CGFloat(i) * (row + gap), width: w - 24, height: row)
+    }
+}
+
 /// Cursor separado do resto do estado para não redesenhar a tela toda a cada movimento.
 final class PointerModel: ObservableObject {
     @Published var position = CGPoint(x: 960, y: 540)
     @Published var pressed = false
+    @Published var shape: CursorShape = .arrow
 
     func flash() {
         pressed = true
@@ -209,6 +261,13 @@ final class DesktopState: ObservableObject {
     @Published var toast: String?
     @Published var locked = false
     @Published var currentSpace = 0
+    /// Central de Controle ou de Notificações aberta.
+    @Published var panel: PanelKind?
+    @Published var notifications: [DeskNotification] = []
+    @Published var doNotDisturb = false
+    @Published var brightnessLevel: CGFloat = 0.5
+    /// Prévia do encaixe enquanto arrasta uma janela até a borda.
+    @Published var snapPreview: CGRect?
     /// Arquivos e pastas da pasta Mesa (aparecem na área de trabalho).
     @Published var desktopFiles: [URL] = []
     @Published var selectedDesktopFile: URL?
@@ -242,9 +301,11 @@ final class DesktopState: ObservableObject {
     private enum DragMode {
         case none
         case move(WindowModel, CGSize)
-        case resize(WindowModel)
+        case resize(WindowModel, ResizeEdges, CGRect, CGPoint)
         case widget(UUID, CGSize)
+        case slider(ControlSlider)
     }
+    private var lastTitleClick: (id: UUID, time: Date)?
     private var drag: DragMode = .none
     private var saveTimer: Timer?
     private var lastSaved: Data?
@@ -282,7 +343,13 @@ final class DesktopState: ObservableObject {
         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { changes() }
     }
 
-    func showToast(_ message: String) {
+    /// Aviso rápido no topo da tela. Com `log`, também fica guardado na Central de Notificações.
+    func showToast(_ message: String, log: Bool = true) {
+        if log {
+            notifications.insert(DeskNotification(text: message, date: Date()), at: 0)
+            if notifications.count > 60 { notifications.removeLast(notifications.count - 60) }
+            if doNotDisturb { return }
+        }
         toastWork?.cancel()
         withAnimation(.easeOut(duration: 0.2)) { toast = message }
         let work = DispatchWorkItem { [weak self] in
@@ -611,8 +678,24 @@ final class DesktopState: ObservableObject {
     }
 
     /// Indicador das mesas (Spaces) na barra de menus.
+    // Lado direito da barra de menus: bateria, rede, Central de Controle e relógio.
+    var clockFrame: CGRect { CGRect(x: screenSize.width - 8 - 200, y: 3, width: 200, height: M.menuBar - 6) }
+    var controlButtonFrame: CGRect { CGRect(x: clockFrame.minX - 6 - 32, y: 3, width: 32, height: M.menuBar - 6) }
+    var networkIconFrame: CGRect { CGRect(x: controlButtonFrame.minX - 4 - 30, y: 3, width: 30, height: M.menuBar - 6) }
+    var batteryFrame: CGRect { CGRect(x: networkIconFrame.minX - 6 - 72, y: 3, width: 72, height: M.menuBar - 6) }
+
+    var controlPanelFrame: CGRect {
+        CGRect(x: screenSize.width - 10 - ControlGeo.size.width, y: M.menuBar + 6,
+               width: ControlGeo.size.width, height: ControlGeo.size.height)
+    }
+    var notificationPanelFrame: CGRect {
+        CGRect(x: screenSize.width - 10 - NotifGeo.width, y: M.menuBar + 6,
+               width: NotifGeo.width, height: max(200, min(640, screenSize.height - M.menuBar - 30)))
+    }
+    func panelFrame(_ kind: PanelKind) -> CGRect { kind == .control ? controlPanelFrame : notificationPanelFrame }
+
     func spacesPlaced() -> [Placed<Int>] {
-        let startX = screenSize.width - 440 - CGFloat(M.spaceCount) * 28
+        let startX = batteryFrame.minX - 14 - CGFloat(M.spaceCount) * 28
         return (0..<M.spaceCount).map { i in
             Placed(id: i, item: i, rect: CGRect(x: startX + CGFloat(i) * 28, y: 6, width: 24, height: M.menuBar - 12))
         }
@@ -1041,7 +1124,7 @@ final class DesktopState: ObservableObject {
             w.frame = fullScreenFrame(for: w)
         }
         objectWillChange.send()
-        showToast("Tela cheia: leve o cursor ao topo para ver os menus")
+        showToast("Tela cheia: leve o cursor ao topo para ver os menus", log: false)
     }
 
     func exitFullScreen(_ w: WindowModel) {
@@ -1119,6 +1202,190 @@ final class DesktopState: ObservableObject {
         selectTab(w, (w.selectedTab + step + w.tabs.count) % w.tabs.count)
     }
 
+    // MARK: - Central de Controle e Notificações
+
+    func openPanel(_ kind: PanelKind) {
+        popup = nil
+        setTarget(.idle)
+        if kind == .control {
+            BluetoothStatus.shared.start()
+            brightnessLevel = PhoneBrightness.level
+        }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) { panel = kind }
+    }
+
+    func closePanel() {
+        guard panel != nil else { return }
+        withAnimation(.easeOut(duration: 0.18)) { panel = nil }
+    }
+
+    func setSlider(_ kind: ControlSlider, _ value: CGFloat) {
+        let v = min(1, max(0, value))
+        switch kind {
+        case .brightness:
+            brightnessLevel = v
+            PhoneBrightness.set(v)
+        case .volume:
+            SystemVolume.shared.set(Float(v))
+        }
+    }
+
+    private func sliderValue(_ block: CGRect, at local: CGPoint) -> CGFloat {
+        let t = ControlGeo.track(block)
+        return (local.x - t.minX) / t.width
+    }
+
+    private func controlPanelClick(_ local: CGPoint) {
+        if ControlGeo.connectivity.contains(local) {
+            showToast("Wi‑Fi, Bluetooth e dados móveis se ligam pela Central de Controle do iPhone (deslize do canto superior direito).", log: false)
+            return
+        }
+        if ControlGeo.dnd.contains(local) {
+            doNotDisturb.toggle()
+            return
+        }
+        if ControlGeo.appearance.contains(local) {
+            themeID = Themes.get(themeID).light ? "escuro" : "claro"
+            return
+        }
+        if ControlGeo.brightnessBlock.contains(local) {
+            setSlider(.brightness, sliderValue(ControlGeo.brightnessBlock, at: local))
+            return
+        }
+        if ControlGeo.volumeBlock.contains(local) {
+            setSlider(.volume, sliderValue(ControlGeo.volumeBlock, at: local))
+            return
+        }
+        let music = MusicService.shared
+        if ControlGeo.mediaButton(0).contains(local) { music.previous(); return }
+        if ControlGeo.mediaButton(1).contains(local) { music.togglePlay(); return }
+        if ControlGeo.mediaButton(2).contains(local) { music.next(); return }
+        if ControlGeo.mediaBlock.contains(local) { music.start(); return }
+        for i in 0..<4 where ControlGeo.bottomButton(i).contains(local) {
+            closePanel()
+            switch i {
+            case 0: lockNow()
+            case 1: toggleDrawMode()
+            case 2: showDesktop()
+            default: openPhoneSettings.send()
+            }
+            return
+        }
+    }
+
+    private func notificationPanelClick(_ local: CGPoint) {
+        let w = notificationPanelFrame.width
+        if NotifGeo.clearButton(w).contains(local) {
+            withAnimation { notifications = [] }
+        }
+    }
+
+    // MARK: - Encaixe e redimensionamento de janelas
+
+    func snapRect(_ zone: SnapZone) -> CGRect {
+        let area = workArea
+        let a = area.insetBy(dx: 6, dy: 6)
+        let hw = (a.width - 6) / 2
+        let hh = (a.height - 6) / 2
+        switch zone {
+        case .full: return area
+        case .left: return CGRect(x: a.minX, y: a.minY, width: hw, height: a.height)
+        case .right: return CGRect(x: a.maxX - hw, y: a.minY, width: hw, height: a.height)
+        case .topLeft: return CGRect(x: a.minX, y: a.minY, width: hw, height: hh)
+        case .topRight: return CGRect(x: a.maxX - hw, y: a.minY, width: hw, height: hh)
+        case .bottomLeft: return CGRect(x: a.minX, y: a.maxY - hh, width: hw, height: hh)
+        case .bottomRight: return CGRect(x: a.maxX - hw, y: a.maxY - hh, width: hw, height: hh)
+        }
+    }
+
+    /// Zona de encaixe para a posição do cursor ao arrastar uma janela.
+    private func snapZone(at p: CGPoint) -> SnapZone? {
+        let area = workArea
+        let corner: CGFloat = 140
+        if p.y <= M.menuBar + 2 {
+            if p.x <= 4 { return .topLeft }
+            if p.x >= screenSize.width - 6 { return .topRight }
+            return .full
+        }
+        if p.x <= 4 {
+            if p.y < area.minY + corner { return .topLeft }
+            if p.y > area.maxY - corner { return .bottomLeft }
+            return .left
+        }
+        if p.x >= screenSize.width - 6 {
+            if p.y < area.minY + corner { return .topRight }
+            if p.y > area.maxY - corner { return .bottomRight }
+            return .right
+        }
+        return nil
+    }
+
+    /// Encaixa a janela numa metade ou num quarto da tela.
+    func tile(_ w: WindowModel, _ zone: SnapZone) {
+        if w.isFullScreen { exitFullScreen(w) }
+        focus(w)
+        if zone == .full {
+            maximize(w)
+            return
+        }
+        if !w.isTiled && !w.isMaximized { w.restoreFrame = w.frame }
+        animate {
+            w.isMaximized = false
+            w.frame = snapRect(zone)
+        }
+        w.isTiled = true
+    }
+
+    /// Devolve a janela ao tamanho de antes e centraliza.
+    func centerWindow(_ w: WindowModel) {
+        if w.isFullScreen { exitFullScreen(w) }
+        let area = workArea
+        let r = w.restoreFrame
+        let size = CGSize(width: min(r.width, area.width - 40), height: min(r.height, area.height - 20))
+        animate {
+            w.isMaximized = false
+            w.frame = CGRect(x: area.midX - size.width / 2, y: area.minY + (area.height - size.height) / 2,
+                             width: size.width, height: size.height)
+        }
+        w.isTiled = false
+    }
+
+    /// Bordas da janela sob o cursor (para redimensionar).
+    private func resizeEdges(_ w: WindowModel, at p: CGPoint) -> ResizeEdges {
+        guard !w.isFullScreen else { return ResizeEdges() }
+        let f = w.frame
+        let band: CGFloat = 8
+        let corner: CGFloat = 20
+        var e = ResizeEdges()
+        e.left = p.x - f.minX <= band
+        e.right = f.maxX - p.x <= band
+        e.top = p.y - f.minY <= 4
+        e.bottom = f.maxY - p.y <= band
+        if f.maxY - p.y <= corner {
+            if p.x - f.minX <= corner { e.left = true; e.bottom = true }
+            if f.maxX - p.x <= corner { e.right = true; e.bottom = true }
+        }
+        if p.y - f.minY <= corner && (e.left || e.right) { e.top = true }
+        return e
+    }
+
+    private func snapMenuItems(_ w: WindowModel?) -> [MenuAction] {
+        let has = w != nil
+        func item(_ title: String, _ symbol: String, _ zone: SnapZone) -> MenuAction {
+            MenuAction(title: title, symbol: symbol, enabled: has, action: { if let w = w { self.tile(w, zone) } })
+        }
+        return [
+            item("Encaixar à Esquerda", "rectangle.lefthalf.filled", .left),
+            item("Encaixar à Direita", "rectangle.righthalf.filled", .right),
+            item("Canto Superior Esquerdo", "rectangle.inset.topleft.filled", .topLeft),
+            item("Canto Superior Direito", "rectangle.inset.topright.filled", .topRight),
+            item("Canto Inferior Esquerdo", "rectangle.inset.bottomleft.filled", .bottomLeft),
+            item("Canto Inferior Direito", "rectangle.inset.bottomright.filled", .bottomRight),
+            MenuAction(title: "Centralizar", symbol: "rectangle.center.inset.filled", enabled: has,
+                       action: { if let w = w { self.centerWindow(w) } }),
+        ]
+    }
+
     // MARK: - Mesas (Spaces)
 
     func switchSpace(to i: Int) {
@@ -1127,7 +1394,7 @@ final class DesktopState: ObservableObject {
         popup = nil
         setTarget(.idle)
         withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { currentSpace = target }
-        showToast("Mesa \(target + 1)")
+        showToast("Mesa \(target + 1)", log: false)
     }
 
     func moveWindow(_ w: WindowModel, toSpace i: Int) {
@@ -1143,7 +1410,7 @@ final class DesktopState: ObservableObject {
         draw.active.toggle()
         popup = nil
         setTarget(.idle)
-        showToast(draw.active ? "Modo desenho: deslize no iPhone para desenhar" : "Modo desenho desligado")
+        showToast(draw.active ? "Modo desenho: deslize no iPhone para desenhar" : "Modo desenho desligado", log: false)
     }
 
     func strokeBegan() {
@@ -1324,6 +1591,8 @@ final class DesktopState: ObservableObject {
                 }),
                 .separator,
             ]
+            items += snapMenuItems(w)
+            items.append(.separator)
             for s in 0..<M.spaceCount {
                 items.append(MenuAction(title: "Ir para a Mesa \(s + 1)", symbol: "rectangle.split.2x1",
                                         checked: s == currentSpace, action: { self.switchSpace(to: s) }))
@@ -1395,6 +1664,10 @@ final class DesktopState: ObservableObject {
             .separator,
             MenuAction(title: "Formato Celular (Vertical)", symbol: "iphone", action: { self.setLayout(w, .phone) }),
             MenuAction(title: "Formato Tela Inteira", symbol: "rectangle.inset.filled", action: { self.setLayout(w, .full) }),
+            .separator,
+            MenuAction(title: "Encaixar à Esquerda", symbol: "rectangle.lefthalf.filled", action: { self.tile(w, .left) }),
+            MenuAction(title: "Encaixar à Direita", symbol: "rectangle.righthalf.filled", action: { self.tile(w, .right) }),
+            MenuAction(title: "Centralizar", symbol: "rectangle.center.inset.filled", action: { self.centerWindow(w) }),
         ]
         if w.supportsTabs {
             items.append(MenuAction(title: "Nova Aba", symbol: "plus.square.on.square", action: { self.newTab(in: w) }))
@@ -1420,7 +1693,7 @@ final class DesktopState: ObservableObject {
                                     action: { self.openInBrowser(link) }))
             items.append(MenuAction(title: "Copiar Link", symbol: "link", action: {
                 UIPasteboard.general.string = link
-                self.showToast("Link copiado")
+                self.showToast("Link copiado", log: false)
             }))
             items.append(.separator)
         }
@@ -1507,12 +1780,12 @@ final class DesktopState: ObservableObject {
     private func copySelection(_ w: WindowModel, cut: Bool) {
         w.webView.evaluateJavaScript(WebScripts.selectedText) { [weak self] result, _ in
             guard let text = result as? String, !text.isEmpty else {
-                self?.showToast("Nada selecionado")
+                self?.showToast("Nada selecionado", log: false)
                 return
             }
             UIPasteboard.general.string = text
             if cut { w.webView.evaluateJavaScript(WebScripts.command("delete")) }
-            self?.showToast(cut ? "Recortado" : "Copiado")
+            self?.showToast(cut ? "Recortado" : "Copiado", log: false)
         }
     }
 
@@ -1522,7 +1795,7 @@ final class DesktopState: ObservableObject {
 
     func pasteFromClipboard() {
         guard let text = UIPasteboard.general.string, !text.isEmpty else {
-            showToast("Nada para colar")
+            showToast("Nada para colar", log: false)
             return
         }
         if keyboardTarget == .idle, let w = frontWindow {
@@ -1643,6 +1916,7 @@ final class DesktopState: ObservableObject {
     func escapePressed() -> Bool {
         if popup != nil { popup = nil; return true }
         if helpOpen { helpOpen = false; return true }
+        if panel != nil { closePanel(); return true }
         if launchpadOpen { toggleLaunchpad(); return true }
         if keyboardTarget != .idle { setTarget(.idle); return true }
         return false
@@ -1673,6 +1947,7 @@ final class DesktopState: ObservableObject {
         pointer.position = p
         if draw.active { draw.add(p) }
         continueDrag()
+        updateCursorShape(at: p)
 
         // Com um menu da barra aberto, passar sobre outro título troca de menu.
         if let menu = popup, menu.source.hasPrefix("menubar:"), menuBarFrame.contains(p),
@@ -1680,6 +1955,24 @@ final class DesktopState: ObservableObject {
            menu.source != "menubar:\(hit.item.id)" {
             openMenuBarMenu(hit)
         }
+    }
+
+    private func updateCursorShape(at p: CGPoint) {
+        var shape: CursorShape = .arrow
+        switch drag {
+        case .resize(_, let edges, _, _):
+            shape = edges.shape
+        case .none:
+            if popup == nil, panel == nil, !launchpadOpen, !draw.active,
+               !(menuBarVisible(p) && menuBarFrame.contains(p)),
+               !(dockVisible && dockFrame.contains(p)),
+               let w = windowAt(p) {
+                shape = resizeEdges(w, at: p).shape
+            }
+        default:
+            break
+        }
+        if pointer.shape != shape { pointer.shape = shape }
     }
 
     func click() {
@@ -1691,6 +1984,20 @@ final class DesktopState: ObservableObject {
     private func handleClick(at p: CGPoint) {
         if helpOpen {
             helpOpen = false
+            return
+        }
+
+        // Central de Controle / Notificações abertas
+        if let kind = panel {
+            let frame = panelFrame(kind)
+            if frame.contains(p) {
+                let local = CGPoint(x: p.x - frame.minX, y: p.y - frame.minY)
+                if kind == .control { controlPanelClick(local) } else { notificationPanelClick(local) }
+                return
+            }
+            closePanel()
+            if clockFrame.contains(p) && kind != .notifications { openPanel(.notifications) }
+            if controlButtonFrame.contains(p) && kind != .control { openPanel(.control) }
             return
         }
 
@@ -1722,6 +2029,8 @@ final class DesktopState: ObservableObject {
 
         // Barra de menus
         if menuBarVisible(p) && menuBarFrame.contains(p) {
+            if controlButtonFrame.contains(p) { openPanel(.control); return }
+            if clockFrame.contains(p) { openPanel(.notifications); return }
             if let space = spacesPlaced().first(where: { $0.rect.insetBy(dx: -2, dy: -4).contains(p) }) {
                 switchSpace(to: space.item)
                 return
@@ -1809,6 +2118,7 @@ final class DesktopState: ObservableObject {
         let p = pointer.position
         if popup != nil { popup = nil; return }
         if helpOpen { helpOpen = false; return }
+        if panel != nil { closePanel(); return }
 
         if launchpadOpen {
             if let placed = launchpadPlaced().first(where: { $0.rect.insetBy(dx: 16, dy: 8).contains(p) }) {
@@ -1902,6 +2212,15 @@ final class DesktopState: ObservableObject {
                 return
             }
             if addressRect(w).contains(p) { beginAddressEdit(w); return }
+            if WinGeo.title(f).contains(p) {
+                if let last = lastTitleClick, last.id == w.id, Date().timeIntervalSince(last.time) < 0.45 {
+                    lastTitleClick = nil
+                    toggleMaximize(w)
+                } else {
+                    lastTitleClick = (w.id, Date())
+                }
+                return
+            }
         }
 
         // Barra de abas
@@ -1944,6 +2263,21 @@ final class DesktopState: ObservableObject {
         guard !locked else { return }
         let p = pointer.position
         guard popup == nil, !launchpadOpen, !helpOpen, !draw.active else { return }
+
+        // Controles deslizantes da Central de Controle
+        if panel == .control {
+            let frame = controlPanelFrame
+            let local = CGPoint(x: p.x - frame.minX, y: p.y - frame.minY)
+            if ControlGeo.brightnessBlock.contains(local) {
+                drag = .slider(.brightness)
+                setSlider(.brightness, sliderValue(ControlGeo.brightnessBlock, at: local))
+            } else if ControlGeo.volumeBlock.contains(local) {
+                drag = .slider(.volume)
+                setSlider(.volume, sliderValue(ControlGeo.volumeBlock, at: local))
+            }
+            return
+        }
+        if panel != nil { return }
         if menuBarVisible(p) && menuBarFrame.contains(p) { return }
         if dockVisible && dockFrame.contains(p) { return }
 
@@ -1951,18 +2285,27 @@ final class DesktopState: ObservableObject {
             focus(w)
             let f = w.frame
             guard !w.isFullScreen else { return }
-            if !w.isMaximized && WinGeo.resize(f).contains(p) {
-                drag = .resize(w)
+
+            // Bordas e cantos: redimensionar
+            let edges = resizeEdges(w, at: p)
+            if edges.any {
+                if w.isMaximized { w.isMaximized = false }
+                w.isTiled = false
+                drag = .resize(w, edges, w.frame, p)
                 return
             }
+
             let onControl = WinGeo.lights(f).contains(p) || WinGeo.back(f).contains(p)
                 || WinGeo.forward(f).contains(p) || addressRect(w).contains(p)
                 || (w.supportsTabs && WinGeo.newTabButton(f).contains(p))
             if WinGeo.title(f).contains(p) && !onControl {
-                if w.isMaximized {
+                // Janela ampliada ou encaixada volta ao tamanho anterior ao ser arrastada.
+                if w.isMaximized || w.isTiled {
                     let r = w.restoreFrame
+                    let ratio = f.width > 0 ? (p.x - f.minX) / f.width : 0.5
                     w.isMaximized = false
-                    w.frame = CGRect(x: p.x - r.width / 2, y: max(M.menuBar, p.y - M.titleBar / 2),
+                    w.isTiled = false
+                    w.frame = CGRect(x: p.x - r.width * ratio, y: max(M.menuBar, p.y - M.titleBar / 2),
                                      width: r.width, height: r.height)
                 }
                 drag = .move(w, CGSize(width: p.x - w.frame.minX, height: p.y - w.frame.minY))
@@ -1991,11 +2334,35 @@ final class DesktopState: ObservableObject {
             f.origin.x = p.x - grab.width
             f.origin.y = min(max(area.minY, p.y - grab.height), area.maxY - 40)
             w.frame = f
-        case .resize(let w):
-            var f = w.frame
-            f.size.width = max(M.minWindow.width, p.x - f.minX)
-            f.size.height = max(M.minWindow.height, min(p.y, area.maxY) - f.minY)
+            let preview = snapZone(at: p).map { snapRect($0) }
+            if preview != snapPreview {
+                withAnimation(.easeOut(duration: 0.15)) { snapPreview = preview }
+            }
+        case .resize(let w, let edges, let start, let origin):
+            let dx = p.x - origin.x
+            let dy = p.y - origin.y
+            let minW = M.minWindow.width
+            let minH = M.minWindow.height
+            var f = start
+            if edges.left {
+                let x = min(start.maxX - minW, start.minX + dx)
+                f.origin.x = x
+                f.size.width = start.maxX - x
+            } else if edges.right {
+                f.size.width = max(minW, start.width + dx)
+            }
+            if edges.top {
+                let y = max(area.minY, min(start.maxY - minH, start.minY + dy))
+                f.origin.y = y
+                f.size.height = start.maxY - y
+            } else if edges.bottom {
+                f.size.height = max(minH, min(start.height + dy, area.maxY - start.minY))
+            }
             w.frame = f
+        case .slider(let kind):
+            let frame = controlPanelFrame
+            let local = CGPoint(x: p.x - frame.minX, y: p.y - frame.minY)
+            setSlider(kind, sliderValue(kind == .brightness ? ControlGeo.brightnessBlock : ControlGeo.volumeBlock, at: local))
         case .widget(let id, let grab):
             guard let i = widgets.firstIndex(where: { $0.id == id }) else { return }
             let size = widgets[i].kind.size
@@ -2006,9 +2373,12 @@ final class DesktopState: ObservableObject {
 
     func pressEnded() {
         pointer.pressed = false
-        // Soltar a janela encostada na barra de menus = ampliar.
-        if case .move(let w, _) = drag, pointer.position.y <= M.menuBar + 2 {
-            maximize(w)
+        // Soltar a janela numa borda = encaixar (topo = ampliar).
+        if case .move(let w, _) = drag, let zone = snapZone(at: pointer.position) {
+            tile(w, zone)
+        }
+        if snapPreview != nil {
+            withAnimation(.easeOut(duration: 0.15)) { snapPreview = nil }
         }
         drag = .none
     }
