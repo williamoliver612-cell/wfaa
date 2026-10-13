@@ -19,14 +19,21 @@ struct PhoneSettingsView: View {
     @State private var confirmReset = false
     @State private var backupURL: URL?
     @State private var importing = false
+    @State private var importingFont = false
     @State private var importMessage: String?
+    @State private var fontsVersion = 0
 
     var body: some View {
         NavigationView {
             Form {
-                wallpaperSection
+                Group {
+                    spacesSection
+                    appearanceSection
+                    wallpaperSection
+                }
                 widgetsSection
                 dockSection
+                filesSection
                 Group {
                     addSiteSection
                     addIPhoneAppSection
@@ -62,15 +69,28 @@ struct PhoneSettingsView: View {
                     }
                 }
             }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            .fileImporter(isPresented: Binding(
+                get: { importing || importingFont },
+                set: { if !$0 { importing = false; importingFont = false } }
+            ), allowedContentTypes: importingFont ? [.font] : [.json]) { result in
+                let forFont = importingFont
                 switch result {
                 case .success(let url):
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    if let data = try? Data(contentsOf: url), state.importBackup(data) {
-                        importMessage = "Backup restaurado."
+                    if forFont {
+                        if state.installFont(from: url) {
+                            fontsVersion += 1
+                            importMessage = "Fonte instalada e aplicada à interface."
+                        } else {
+                            importMessage = "Não foi possível usar esta fonte (use .ttf ou .otf)."
+                        }
                     } else {
-                        importMessage = "Este arquivo não é um backup do WF Desk."
+                        let access = url.startAccessingSecurityScopedResource()
+                        defer { if access { url.stopAccessingSecurityScopedResource() } }
+                        if let data = try? Data(contentsOf: url), state.importBackup(data) {
+                            importMessage = "Backup restaurado."
+                        } else {
+                            importMessage = "Este arquivo não é um backup do WF Desk."
+                        }
                     }
                 case .failure:
                     importMessage = "Não foi possível abrir o arquivo."
@@ -87,6 +107,92 @@ struct PhoneSettingsView: View {
     }
 
     // MARK: Seções
+
+    private var spacesSection: some View {
+        Section {
+            Picker("Mesa atual", selection: Binding(
+                get: { state.currentSpace },
+                set: { state.switchSpace(to: $0) }
+            )) {
+                ForEach(0..<M.spaceCount, id: \.self) { i in
+                    Text("\(i + 1)").tag(i)
+                }
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("Mesas (Spaces)")
+        } footer: {
+            Text("Cada mesa tem suas próprias janelas. No monitor, clique nos números da barra de menus; com teclado, use ⌃← e ⌃→. Para mover uma janela, clique direito na barra de título.")
+        }
+    }
+
+    private var appearanceSection: some View {
+        Section {
+            Picker("Tema", selection: $state.themeID) {
+                ForEach(Themes.all) { theme in
+                    Text(theme.name).tag(theme.id)
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Cor de destaque")
+                HStack(spacing: 10) {
+                    ForEach(0..<Accents.all.count, id: \.self) { i in
+                        let hex = Accents.all[i].hex
+                        Button {
+                            state.accentHex = hex
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 28, height: 28)
+                                .overlay(Circle().strokeBorder(Color.white, lineWidth: state.accentHex == hex ? 3 : 0))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            Picker("Fonte", selection: $state.fontChoice) {
+                ForEach(0..<Typo.builtIn.count, id: \.self) { i in
+                    Text(Typo.builtIn[i].name).tag(Typo.builtIn[i].id)
+                }
+                let custom = FontStore.installed()
+                ForEach(0..<custom.count, id: \.self) { i in
+                    Text(custom[i].file).tag("custom:" + custom[i].ps)
+                }
+            }
+            .id(fontsVersion)
+            Button {
+                importingFont = true
+            } label: {
+                Label("Importar fonte (.ttf / .otf)…", systemImage: "textformat")
+            }
+        } header: {
+            Text("Aparência")
+        } footer: {
+            Text("Temas: Escuro, Claro, Liquid Glass, Neon e Minimal. A cor de destaque e a fonte valem para a barra de menus, menus, janelas e widgets.")
+        }
+    }
+
+    private var filesSection: some View {
+        Section {
+            Button {
+                dismiss()
+                state.requestImport.send("Documentos")
+            } label: {
+                Label("Importar arquivos do iPhone para Documentos…", systemImage: "square.and.arrow.down")
+            }
+            Button {
+                dismiss()
+                if let a = state.app("arquivos") { state.launch(a) }
+            } label: {
+                Label("Abrir o Gestor de Arquivos no monitor", systemImage: "folder")
+            }
+        } header: {
+            Text("Arquivos")
+        } footer: {
+            Text("Os arquivos do WF Desk também aparecem no app Arquivos do iPhone, em No meu iPhone › WF Desk. O que estiver na pasta Mesa aparece na área de trabalho.")
+        }
+    }
 
     private var wallpaperSection: some View {
         Section("Papel de parede") {
@@ -154,8 +260,8 @@ struct PhoneSettingsView: View {
 
     private var dockSection: some View {
         Section {
-            ForEach([AppCategory.web, .iphone, .shortcuts], id: \.rawValue) { category in
-                let list = state.apps.filter { $0.category == category }
+            ForEach([AppCategory.tools, .web, .iphone, .shortcuts], id: \.rawValue) { category in
+                let list = state.visibleApps.filter { $0.category == category }
                 if !list.isEmpty {
                     Text(category.rawValue)
                         .font(.footnote.weight(.semibold))

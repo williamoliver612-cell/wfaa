@@ -10,9 +10,13 @@ struct WindowSnapshot: Codable {
     var minimized: Bool
     var fullScreen: Bool = false
     var desktopMode: Bool? = nil
+    var space: Int = 0
+    /// Endereços das abas (navegador).
+    var tabs: [String] = []
+    var selectedTab: Int = 0
 
     init(appID: String, url: String?, frame: CGRect, restoreFrame: CGRect, maximized: Bool,
-         minimized: Bool, fullScreen: Bool, desktopMode: Bool?) {
+         minimized: Bool, fullScreen: Bool, desktopMode: Bool?, space: Int, tabs: [String], selectedTab: Int) {
         self.appID = appID
         self.url = url
         self.frame = frame
@@ -21,6 +25,9 @@ struct WindowSnapshot: Codable {
         self.minimized = minimized
         self.fullScreen = fullScreen
         self.desktopMode = desktopMode
+        self.space = space
+        self.tabs = tabs
+        self.selectedTab = selectedTab
     }
 
     init(from decoder: Decoder) throws {
@@ -33,6 +40,9 @@ struct WindowSnapshot: Codable {
         minimized = try c.decodeIfPresent(Bool.self, forKey: .minimized) ?? false
         fullScreen = try c.decodeIfPresent(Bool.self, forKey: .fullScreen) ?? false
         desktopMode = try c.decodeIfPresent(Bool.self, forKey: .desktopMode)
+        space = try c.decodeIfPresent(Int.self, forKey: .space) ?? 0
+        tabs = try c.decodeIfPresent([String].self, forKey: .tabs) ?? []
+        selectedTab = try c.decodeIfPresent(Int.self, forKey: .selectedTab) ?? 0
     }
 }
 
@@ -46,6 +56,10 @@ struct SessionSnapshot: Codable {
     var weatherCity: String = "São Paulo"
     var windows: [WindowSnapshot] = []   // da janela de trás para a da frente
     var lockEnabled: Bool = false
+    var theme: String = "escuro"
+    var accentHex: UInt32 = 0x0A84FF
+    var fontChoice: String = "system"
+    var currentSpace: Int = 0
 
     init() {}
 
@@ -61,6 +75,10 @@ struct SessionSnapshot: Codable {
         weatherCity = (try? c.decodeIfPresent(String.self, forKey: .weatherCity)) ?? d.weatherCity
         windows = (try? c.decodeIfPresent([WindowSnapshot].self, forKey: .windows)) ?? d.windows
         lockEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lockEnabled)) ?? d.lockEnabled
+        theme = (try? c.decodeIfPresent(String.self, forKey: .theme)) ?? d.theme
+        accentHex = (try? c.decodeIfPresent(UInt32.self, forKey: .accentHex)) ?? d.accentHex
+        fontChoice = (try? c.decodeIfPresent(String.self, forKey: .fontChoice)) ?? d.fontChoice
+        currentSpace = (try? c.decodeIfPresent(Int.self, forKey: .currentSpace)) ?? d.currentSpace
     }
 }
 

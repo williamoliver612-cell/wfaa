@@ -32,6 +32,41 @@ final class PointerModel: ObservableObject {
     }
 }
 
+/// Desenho por cima da tela.
+final class DrawModel: ObservableObject {
+    struct Stroke {
+        var points: [CGPoint]
+        var color: UInt32
+        var width: CGFloat
+    }
+
+    @Published var strokes: [Stroke] = []
+    @Published var active = false
+    @Published var color: UInt32 = 0xFF453A
+    @Published var width: CGFloat = 5
+    private var drawing = false
+
+    static let colors: [UInt32] = [0xFF453A, 0xFFD60A, 0x30D158, 0x0A84FF, 0xBF5AF2, 0xFFFFFF, 0x111111]
+
+    func begin(at p: CGPoint) {
+        strokes.append(Stroke(points: [p], color: color, width: width))
+        drawing = true
+    }
+
+    func add(_ p: CGPoint) {
+        guard drawing, !strokes.isEmpty else { return }
+        strokes[strokes.count - 1].points.append(p)
+    }
+
+    func end() { drawing = false }
+
+    func undo() {
+        if !strokes.isEmpty { strokes.removeLast() }
+    }
+
+    func clear() { strokes = [] }
+}
+
 /// Item posicionado na tela (usado para desenhar e para saber onde o clique caiu).
 struct Placed<T>: Identifiable {
     let id: Int
@@ -43,6 +78,7 @@ struct Placed<T>: Identifiable {
 enum M {
     static let menuBar: CGFloat = 30
     static let titleBar: CGFloat = 52
+    static let tabBar: CGFloat = 34
     static let resize: CGFloat = 20
     static let minWindow = CGSize(width: 300, height: 320)
 
@@ -53,17 +89,21 @@ enum M {
     static var dockHeight: CGFloat { dockIcon + dockPad * 2 + 4 }
     static var dockReserve: CGFloat { dockHeight + dockGap + 6 }
 
-    static let menuWidth: CGFloat = 280
+    static let menuWidth: CGFloat = 290
     static let menuItem: CGFloat = 28
     static let menuSeparator: CGFloat = 11
 
     static let launchColumns = 8
-    static let launchCell = CGSize(width: 140, height: 132)
-    static let launchIcon: CGFloat = 80
+    static let launchCell = CGSize(width: 140, height: 124)
+    static let launchIcon: CGFloat = 76
+
+    static let spaceCount = 4
 }
 
 /// Áreas de uma janela estilo macOS.
 enum WinGeo {
+    static func chrome(_ tabs: Bool) -> CGFloat { M.titleBar + (tabs ? M.tabBar : 0) }
+
     static func title(_ f: CGRect) -> CGRect {
         CGRect(x: f.minX, y: f.minY, width: f.width, height: M.titleBar)
     }
@@ -76,20 +116,35 @@ enum WinGeo {
     }
     static func back(_ f: CGRect) -> CGRect { CGRect(x: f.minX + 86, y: f.minY + 12, width: 28, height: 28) }
     static func forward(_ f: CGRect) -> CGRect { CGRect(x: f.minX + 118, y: f.minY + 12, width: 28, height: 28) }
-    static func address(_ f: CGRect) -> CGRect {
+    static func address(_ f: CGRect, newTab: Bool = false) -> CGRect {
         let left = f.minX + 158
-        let right = f.maxX - 16
+        let right = f.maxX - (newTab ? 52 : 16)
         let available = max(60, right - left)
         let width = min(620, available)
         let x = f.width > 760 ? min(max(left, f.midX - width / 2), right - width) : left
         return CGRect(x: x, y: f.minY + 11, width: width, height: 30)
     }
-    static func reload(_ f: CGRect) -> CGRect {
-        let a = address(f)
+    static func reload(_ f: CGRect, newTab: Bool = false) -> CGRect {
+        let a = address(f, newTab: newTab)
         return CGRect(x: a.maxX - 30, y: a.minY + 1, width: 28, height: 28)
     }
-    static func content(_ f: CGRect) -> CGRect {
-        CGRect(x: f.minX, y: f.minY + M.titleBar, width: f.width, height: max(0, f.height - M.titleBar))
+    static func newTabButton(_ f: CGRect) -> CGRect {
+        CGRect(x: f.maxX - 44, y: f.minY + 12, width: 28, height: 28)
+    }
+    static func tabBar(_ f: CGRect) -> CGRect {
+        CGRect(x: f.minX, y: f.minY + M.titleBar, width: f.width, height: M.tabBar)
+    }
+    static func tab(_ f: CGRect, _ i: Int, _ count: Int) -> CGRect {
+        let available = f.width - 16
+        let w = min(240, available / CGFloat(max(1, count)))
+        return CGRect(x: f.minX + 8 + CGFloat(i) * w, y: f.minY + M.titleBar + 4, width: w - 4, height: M.tabBar - 8)
+    }
+    static func tabClose(_ tab: CGRect) -> CGRect {
+        CGRect(x: tab.maxX - 24, y: tab.midY - 9, width: 18, height: 18)
+    }
+    static func content(_ f: CGRect, tabs: Bool = false) -> CGRect {
+        let c = chrome(tabs)
+        return CGRect(x: f.minX, y: f.minY + c, width: f.width, height: max(0, f.height - c))
     }
     static func resize(_ f: CGRect) -> CGRect {
         CGRect(x: f.maxX - M.resize, y: f.maxY - M.resize, width: M.resize, height: M.resize)
@@ -153,6 +208,10 @@ final class DesktopState: ObservableObject {
     @Published var helpOpen = false
     @Published var toast: String?
     @Published var locked = false
+    @Published var currentSpace = 0
+    /// Arquivos e pastas da pasta Mesa (aparecem na área de trabalho).
+    @Published var desktopFiles: [URL] = []
+    @Published var selectedDesktopFile: URL?
 
     // Personalização (salva)
     @Published var wallpaper: WallpaperChoice = .preset("aurora")
@@ -163,10 +222,19 @@ final class DesktopState: ObservableObject {
     @Published var cursorSpeed: Double = 1.0
     @Published var weatherCity = "São Paulo"
     @Published var lockEnabled = false
+    @Published var themeID = "escuro"
+    @Published var accentHex: UInt32 = 0x0A84FF
+    @Published var fontChoice = "system"
 
     /// Pede ao iPhone para abrir a tela de Ajustes.
     let openPhoneSettings = PassthroughSubject<Void, Never>()
+    /// Pede ao iPhone para escolher arquivos (destino = pasta relativa).
+    let requestImport = PassthroughSubject<String, Never>()
+    /// Pede ao iPhone para compartilhar arquivos.
+    let requestShare = PassthroughSubject<[URL], Never>()
+
     let pointer = PointerModel()
+    let draw = DrawModel()
 
     /// Dock visível enquanto uma janela está em tela cheia (cursor levado à borda de baixo).
     private(set) var dockRevealed = false
@@ -184,22 +252,30 @@ final class DesktopState: ObservableObject {
     private var backgroundDate: Date?
     private var leftForOtherApp = false
 
+    var theme: ThemeStyle { Themes.get(themeID) }
+    var accent: Color { Color(hex: accentHex) }
+
     private init() {
         UIDevice.current.isBatteryMonitoringEnabled = true
+        FileService.ensureFolders()
+        FontStore.registerAll()
         if let s = SessionStore.load() {
             apply(s)
         } else {
             widgets = DesktopState.defaultWidgets()
         }
         locked = lockEnabled
+        refreshDesktopFiles()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             self?.saveSession()
+            self?.refreshDesktopFiles()
         }
     }
 
     var apps: [DeskApp] {
         AppCatalog.builtIn + AppCatalog.iphoneApps + customApps.compactMap { AppCatalog.make(from: $0) }
     }
+    var visibleApps: [DeskApp] { apps.filter { !$0.hidden } }
     func app(_ id: String) -> DeskApp? { apps.first(where: { $0.id == id }) }
 
     private func animate(_ changes: () -> Void) {
@@ -242,13 +318,21 @@ final class DesktopState: ObservableObject {
         cursorSpeed = s.cursorSpeed
         weatherCity = s.weatherCity
         lockEnabled = s.lockEnabled
+        themeID = s.theme
+        accentHex = s.accentHex
+        fontChoice = s.fontChoice
+        currentSpace = min(max(0, s.currentSpace), M.spaceCount - 1)
 
         for snap in s.windows {
             guard let found = self.app(snap.appID), found.kind.opensInWindow else { continue }
-            let url = snap.url.flatMap { URL(string: $0) }
+            let url = snap.url.flatMap { WindowModel.resolve($0) }
             let w = WindowModel(app: found, frame: snap.frame, maximized: snap.maximized, url: url, desktop: snap.desktopMode)
             w.restoreFrame = snap.restoreFrame
             w.isMinimized = snap.minimized
+            w.space = min(max(0, snap.space), M.spaceCount - 1)
+            if snap.tabs.count > 1 {
+                w.restoreTabs(snap.tabs.compactMap { WindowModel.resolve($0) }, selected: snap.selectedTab)
+            }
             if snap.fullScreen {
                 w.isFullScreen = true
                 w.preFullScreenFrame = snap.restoreFrame
@@ -268,12 +352,17 @@ final class DesktopState: ObservableObject {
         s.cursorSpeed = cursorSpeed
         s.weatherCity = weatherCity
         s.lockEnabled = lockEnabled
+        s.theme = themeID
+        s.accentHex = accentHex
+        s.fontChoice = fontChoice
+        s.currentSpace = currentSpace
         s.windows = zOrder.compactMap { window($0) }.map { w in
             WindowSnapshot(appID: w.app.id, url: w.currentURLString,
                            frame: w.isFullScreen ? w.preFullScreenFrame : w.frame,
                            restoreFrame: w.isFullScreen ? w.preFullScreenFrame : w.restoreFrame,
                            maximized: w.isFullScreen ? w.preFullScreenMaximized : w.isMaximized,
-                           minimized: w.isMinimized, fullScreen: w.isFullScreen, desktopMode: w.desktopMode)
+                           minimized: w.isMinimized, fullScreen: w.isFullScreen, desktopMode: w.desktopMode,
+                           space: w.space, tabs: w.tabs.count > 1 ? w.tabURLStrings : [], selectedTab: w.selectedTab)
         }
         return s
     }
@@ -375,6 +464,14 @@ final class DesktopState: ObservableObject {
         wallpaper = .photo
     }
 
+    func installFont(from url: URL) -> Bool {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let name = FontStore.install(from: url) else { return false }
+        fontChoice = "custom:" + name
+        return true
+    }
+
     func addWidget(_ kind: WidgetKind, at point: CGPoint? = nil) {
         let size = kind.size
         let area = workArea
@@ -461,6 +558,9 @@ final class DesktopState: ObservableObject {
         pinnedAppIDs = AppCatalog.defaultDock
         wallpaper = .preset("aurora")
         cursorSpeed = 1.0
+        themeID = "escuro"
+        accentHex = 0x0A84FF
+        fontChoice = "system"
     }
 
     // MARK: - Geometria
@@ -469,10 +569,15 @@ final class DesktopState: ObservableObject {
         CGRect(x: 0, y: M.menuBar, width: screenSize.width,
                height: max(200, screenSize.height - M.menuBar - M.dockReserve))
     }
-    var fullScreenFrame: CGRect {
-        CGRect(x: 0, y: -M.titleBar, width: screenSize.width, height: screenSize.height + M.titleBar)
+    func fullScreenFrame(for w: WindowModel) -> CGRect {
+        let c = WinGeo.chrome(w.showsTabBar)
+        return CGRect(x: 0, y: -c, width: screenSize.width, height: screenSize.height + c)
     }
     var menuBarFrame: CGRect { CGRect(x: 0, y: 0, width: screenSize.width, height: M.menuBar) }
+
+    func contentRect(_ w: WindowModel) -> CGRect { WinGeo.content(w.frame, tabs: w.showsTabBar) }
+    func addressRect(_ w: WindowModel) -> CGRect { WinGeo.address(w.frame, newTab: w.supportsTabs) }
+    func reloadRect(_ w: WindowModel) -> CGRect { WinGeo.reload(w.frame, newTab: w.supportsTabs) }
 
     /// Uma janela em tela cheia esconde a barra de menus e o Dock.
     var chromeHidden: Bool { frontWindow?.isFullScreen == true && !launchpadOpen }
@@ -503,6 +608,14 @@ final class DesktopState: ObservableObject {
             x += width + 2
         }
         return out
+    }
+
+    /// Indicador das mesas (Spaces) na barra de menus.
+    func spacesPlaced() -> [Placed<Int>] {
+        let startX = screenSize.width - 440 - CGFloat(M.spaceCount) * 28
+        return (0..<M.spaceCount).map { i in
+            Placed(id: i, item: i, rect: CGRect(x: startX + CGFloat(i) * 28, y: 6, width: 24, height: M.menuBar - 12))
+        }
     }
 
     func popupFrame(_ m: PopupMenu) -> CGRect {
@@ -572,7 +685,7 @@ final class DesktopState: ObservableObject {
         })
     }
 
-    /// Launchpad organizado por seções: Apps Web, Apps do iPhone, Atalhos.
+    /// Launchpad organizado por seções.
     func launchpadSections() -> [(title: String, y: CGFloat)] {
         launchpadLayout().sections
     }
@@ -582,32 +695,122 @@ final class DesktopState: ObservableObject {
     }
 
     private func launchpadLayout() -> (items: [Placed<DeskApp>], sections: [(title: String, y: CGFloat)]) {
-        let groups: [(AppCategory, [DeskApp])] = [AppCategory.web, .iphone, .shortcuts].map { cat in
-            (cat, apps.filter { $0.category == cat })
+        let list = visibleApps
+        let groups: [(AppCategory, [DeskApp])] = [AppCategory.tools, .web, .iphone, .shortcuts].map { cat in
+            (cat, list.filter { $0.category == cat })
         }.filter { !$0.1.isEmpty }
         let cols = M.launchColumns
         let gridW = CGFloat(cols) * M.launchCell.width
         let ox = (screenSize.width - gridW) / 2
-        var y: CGFloat = M.menuBar + 40
+        var y: CGFloat = M.menuBar + 24
         var items: [Placed<DeskApp>] = []
         var sections: [(title: String, y: CGFloat)] = []
         var index = 0
-        for (cat, list) in groups {
+        for (cat, apps) in groups {
             sections.append((title: cat.rawValue, y: y))
-            y += 34
-            for (i, a) in list.enumerated() {
+            y += 28
+            for (i, a) in apps.enumerated() {
                 let rect = CGRect(x: ox + CGFloat(i % cols) * M.launchCell.width,
                                   y: y + CGFloat(i / cols) * M.launchCell.height,
                                   width: M.launchCell.width, height: M.launchCell.height)
                 items.append(Placed(id: index, item: a, rect: rect))
                 index += 1
             }
-            y += CGFloat((list.count + cols - 1) / cols) * M.launchCell.height + 10
+            y += CGFloat((apps.count + cols - 1) / cols) * M.launchCell.height + 6
         }
         return (items, sections)
     }
 
     func widgetFrame(_ w: WidgetItem) -> CGRect { CGRect(origin: w.origin, size: w.kind.size) }
+
+    // MARK: - Ícones da Mesa
+
+    static let desktopIcon = CGSize(width: 96, height: 92)
+
+    var mesaFolder: URL { FileService.root.appendingPathComponent("Mesa", isDirectory: true) }
+
+    func refreshDesktopFiles() {
+        let items = (try? FileManager.default.contentsOfDirectory(
+            at: mesaFolder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        let sorted = items.sorted {
+            let d0 = FileService.isDirectory($0), d1 = FileService.isDirectory($1)
+            if d0 != d1 { return d0 }
+            return $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
+        if sorted != desktopFiles { desktopFiles = sorted }
+    }
+
+    /// Ícones em colunas a partir do canto superior direito, como no Mac.
+    func desktopIconsPlaced() -> [Placed<URL>] {
+        let area = workArea
+        let size = DesktopState.desktopIcon
+        let rows = max(1, Int((area.height - 20) / size.height))
+        return desktopFiles.enumerated().map { i, url in
+            let col = i / rows
+            let row = i % rows
+            return Placed(id: i, item: url, rect: CGRect(x: area.maxX - 16 - size.width * CGFloat(col + 1),
+                                                         y: area.minY + 14 + size.height * CGFloat(row),
+                                                         width: size.width, height: size.height))
+        }
+    }
+
+    private var lastIconClick: (url: URL, time: Date)?
+
+    private func desktopIconAt(_ p: CGPoint) -> URL? {
+        desktopIconsPlaced().first(where: { $0.rect.contains(p) })?.item
+    }
+
+    private func desktopIconClicked(_ url: URL) {
+        setTarget(.idle)
+        if let last = lastIconClick, last.url == url, Date().timeIntervalSince(last.time) < 0.5 {
+            lastIconClick = nil
+            openDesktopItem(url)
+            return
+        }
+        lastIconClick = (url, Date())
+        selectedDesktopFile = url
+    }
+
+    func openDesktopItem(_ url: URL) {
+        selectedDesktopFile = nil
+        if FileService.isDirectory(url) {
+            guard let files = app("arquivos") else { return }
+            var c = URLComponents(string: "https://wfdesk.local/arquivos")!
+            c.queryItems = [URLQueryItem(name: "dir", value: FileService.relative(url))]
+            open(files, url: c.url)
+        } else {
+            openFile(url)
+        }
+    }
+
+    private func desktopIconMenuItems(_ url: URL) -> [MenuAction] {
+        let rel = FileService.relative(url)
+        return [
+            MenuAction(title: "Abrir", symbol: "arrow.up.forward.app", action: { self.openDesktopItem(url) }),
+            MenuAction(title: "Mostrar no Gestor de Arquivos", symbol: "folder", action: {
+                guard let files = self.app("arquivos") else { return }
+                var c = URLComponents(string: "https://wfdesk.local/arquivos")!
+                c.queryItems = [URLQueryItem(name: "dir", value: "Mesa")]
+                self.open(files, url: c.url)
+            }),
+            MenuAction(title: "Compartilhar…", symbol: "square.and.arrow.up", action: {
+                self.requestShare.send([url])
+            }),
+            .separator,
+            MenuAction(title: "Mover para a Lixeira", symbol: "trash", action: {
+                try? FileService.moveToTrash([rel])
+                self.selectedDesktopFile = nil
+                self.refreshDesktopFiles()
+                self.refreshFileManagers()
+            }),
+        ]
+    }
+
+    func newDesktopFolder() {
+        _ = try? FileService.makeFolder(in: "Mesa", name: "Nova Pasta")
+        refreshDesktopFiles()
+        refreshFileManagers()
+    }
 
     func updateScreen(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
@@ -615,7 +818,7 @@ final class DesktopState: ObservableObject {
         let area = workArea
         for w in windows {
             if w.isFullScreen {
-                w.frame = fullScreenFrame
+                w.frame = fullScreenFrame(for: w)
             } else if w.isMaximized {
                 w.frame = area
             } else {
@@ -633,8 +836,10 @@ final class DesktopState: ObservableObject {
 
     // MARK: - Janelas
 
+    /// Janelas da mesa atual, da frente para trás.
     var frontToBack: [WindowModel] {
         zOrder.reversed().compactMap { id in windows.first(where: { $0.id == id }) }
+            .filter { $0.space == currentSpace }
     }
     var frontWindow: WindowModel? { frontToBack.first(where: { !$0.isMinimized }) }
     func isFront(_ w: WindowModel) -> Bool { frontWindow?.id == w.id }
@@ -687,11 +892,15 @@ final class DesktopState: ObservableObject {
         var (rect, maximized) = frame(for: a, layout: chosen)
         if layout == nil, let size = a.windowSize {
             let area = workArea
-            rect = CGRect(x: area.midX - size.width / 2, y: area.minY + (area.height - size.height) / 2,
-                          width: size.width, height: size.height + M.titleBar)
+            let cascade = CGFloat(windows.count % 6) * 26
+            let w = min(size.width, area.width - 40)
+            let h = min(size.height + M.titleBar, area.height - 20)
+            rect = CGRect(x: area.midX - w / 2 + cascade, y: area.minY + max(10, (area.height - h) / 2) + cascade / 2,
+                          width: w, height: h)
             maximized = false
         }
         let model = WindowModel(app: a, frame: rect, maximized: maximized, url: url, desktop: chosen != .phone)
+        model.space = currentSpace
         if maximized {
             let area = workArea
             let w = min(1320, area.width - 120)
@@ -712,6 +921,39 @@ final class DesktopState: ObservableObject {
     func openInBrowser(_ link: String) {
         guard let url = URL(string: link), let browser = app("navegador") else { return }
         open(browser, url: url)
+    }
+
+    /// Abre um arquivo do WF Desk no app certo.
+    func openFile(_ url: URL) {
+        switch FileService.openKind(url) {
+        case .archive:
+            let rel = FileService.relative(url)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = try? FileService.unzip(rel)
+                DispatchQueue.main.async {
+                    self.showToast(result != nil ? "Extraído em Arquivos › \(result!)" : "Não foi possível extrair")
+                    self.refreshFileManagers()
+                }
+            }
+        case .editor:
+            guard let editor = app("editor") else { return }
+            var c = URLComponents(string: "https://wfdesk.local/editor")!
+            c.queryItems = [URLQueryItem(name: "file", value: FileService.relative(url))]
+            open(editor, url: c.url)
+        case .viewer:
+            guard let viewer = app("viewer") else { return }
+            open(viewer, url: url, layout: .full)
+        }
+    }
+
+    /// Atualiza as janelas do gerenciador de arquivos (após importar, extrair...).
+    func refreshFileManagers() {
+        refreshDesktopFiles()
+        for w in windows {
+            if case .page(let id) = w.app.kind, id == "arquivos" || id == "audio" {
+                w.webView.evaluateJavaScript("if(window.refresh){refresh();}")
+            }
+        }
     }
 
     func setLayout(_ w: WindowModel, _ layout: WindowLayout) {
@@ -752,6 +994,7 @@ final class DesktopState: ObservableObject {
     }
 
     func focus(_ w: WindowModel) {
+        if w.space != currentSpace { switchSpace(to: w.space) }
         if w.isMinimized { animate { w.isMinimized = false } }
         if zOrder.last != w.id {
             zOrder.removeAll { $0 == w.id }
@@ -795,7 +1038,7 @@ final class DesktopState: ObservableObject {
         focus(w)
         animate {
             w.isFullScreen = true
-            w.frame = fullScreenFrame
+            w.frame = fullScreenFrame(for: w)
         }
         objectWillChange.send()
         showToast("Tela cheia: leve o cursor ao topo para ver os menus")
@@ -828,11 +1071,112 @@ final class DesktopState: ObservableObject {
     }
 
     func showDesktop() {
-        windows.filter { !$0.isMinimized }.forEach { minimize($0) }
+        frontToBack.filter { !$0.isMinimized }.forEach { minimize($0) }
     }
 
     func bringAllToFront() {
-        windows.filter { $0.isMinimized }.forEach { focus($0) }
+        frontToBack.filter { $0.isMinimized }.forEach { focus($0) }
+    }
+
+    // MARK: - Abas
+
+    func newTab(in w: WindowModel? = nil, url: URL? = nil) {
+        guard let w = w ?? frontWindow else {
+            if let b = app("navegador") { open(b, url: url) }
+            return
+        }
+        guard w.supportsTabs else {
+            if let b = app("navegador") { open(b, url: url) }
+            return
+        }
+        w.newTab(url)
+        if w.isFullScreen { w.frame = fullScreenFrame(for: w) }
+        if url == nil { beginAddressEdit(w) }
+    }
+
+    func closeTab(_ w: WindowModel, _ i: Int) {
+        if w.closeTab(i) {
+            close(w)
+        } else if w.isFullScreen {
+            w.frame = fullScreenFrame(for: w)
+        }
+        if keyboardTarget.windowID == w.id { setTarget(.idle) }
+    }
+
+    func selectTab(_ w: WindowModel, _ i: Int) {
+        if keyboardTarget.windowID == w.id { setTarget(.idle) }
+        w.selectTab(i)
+    }
+
+    /// Fecha a aba atual (ou a janela, se só houver uma aba).
+    func closeTabOrWindow() {
+        guard let w = frontWindow else { return }
+        if w.tabs.count > 1 { closeTab(w, w.selectedTab) } else { close(w) }
+    }
+
+    func cycleTab(_ step: Int) {
+        guard let w = frontWindow, w.tabs.count > 1 else { return }
+        selectTab(w, (w.selectedTab + step + w.tabs.count) % w.tabs.count)
+    }
+
+    // MARK: - Mesas (Spaces)
+
+    func switchSpace(to i: Int) {
+        let target = min(max(0, i), M.spaceCount - 1)
+        guard target != currentSpace else { return }
+        popup = nil
+        setTarget(.idle)
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { currentSpace = target }
+        showToast("Mesa \(target + 1)")
+    }
+
+    func moveWindow(_ w: WindowModel, toSpace i: Int) {
+        w.space = min(max(0, i), M.spaceCount - 1)
+        objectWillChange.send()
+        switchSpace(to: w.space)
+        focus(w)
+    }
+
+    // MARK: - Desenho
+
+    func toggleDrawMode() {
+        draw.active.toggle()
+        popup = nil
+        setTarget(.idle)
+        showToast(draw.active ? "Modo desenho: deslize no iPhone para desenhar" : "Modo desenho desligado")
+    }
+
+    func strokeBegan() {
+        guard draw.active else { return }
+        draw.begin(at: pointer.position)
+    }
+
+    func strokeEnded() { draw.end() }
+
+    /// Salva o desenho como imagem em Arquivos › Desenhos.
+    func saveDrawing() {
+        let size = screenSize
+        let renderer = ImageRenderer(content:
+            DrawingCanvas(strokes: draw.strokes)
+                .frame(width: size.width, height: size.height)
+                .background(Color(hex: 0x111114)))
+        renderer.scale = 1
+        guard let png = renderer.uiImage?.pngData() else {
+            showToast("Não foi possível salvar o desenho")
+            return
+        }
+        FileService.ensureFolders()
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH.mm"
+        let dest = FileService.uniqueURL(FileService.root.appendingPathComponent("Desenhos")
+            .appendingPathComponent("Desenho \(f.string(from: Date())).png"))
+        do {
+            try png.write(to: dest, options: .atomic)
+            showToast("Desenho salvo em Arquivos › Desenhos")
+            refreshFileManagers()
+        } catch {
+            showToast("Não foi possível salvar o desenho")
+        }
     }
 
     // MARK: - Menus
@@ -856,9 +1200,12 @@ final class DesktopState: ObservableObject {
                 MenuAction(title: "Sobre o WF Desk", symbol: "info.circle", action: { self.helpOpen = true }),
                 .separator,
                 MenuAction(title: "Ajustes do Sistema…", symbol: "gearshape", action: { self.openPhoneSettings.send() }),
+                MenuAction(title: "Arquivos", symbol: "folder", action: { if let a = self.app("arquivos") { self.launch(a) } }),
                 .separator,
                 MenuAction(title: "Launchpad", symbol: "square.grid.3x3.fill", action: { self.toggleLaunchpad() }),
                 MenuAction(title: "Mostrar Área de Trabalho", symbol: "menubar.rectangle", action: { self.showDesktop() }),
+                MenuAction(title: draw.active ? "Sair do Modo Desenho" : "Modo Desenho", symbol: "pencil.tip",
+                           checked: draw.active, action: { self.toggleDrawMode() }),
                 .separator,
                 MenuAction(title: "Bloquear Tela", symbol: "lock.fill", action: { self.lockNow() }),
                 MenuAction(title: "Fechar Todas as Janelas", symbol: "xmark.square", enabled: !windows.isEmpty,
@@ -881,6 +1228,7 @@ final class DesktopState: ObservableObject {
             ]
         case "arquivo":
             return [
+                MenuAction(title: "Nova Aba", symbol: "plus.square.on.square", action: { self.newTab() }),
                 MenuAction(title: "Nova Janela", symbol: "plus.rectangle", action: {
                     if let a = w?.app ?? self.app("navegador") { self.open(a) }
                 }),
@@ -890,7 +1238,13 @@ final class DesktopState: ObservableObject {
                 MenuAction(title: "Abrir Endereço…", symbol: "link", enabled: has, action: {
                     if let w = w { self.beginAddressEdit(w) }
                 }),
+                MenuAction(title: "Abrir Arquivos", symbol: "folder", action: {
+                    if let a = self.app("arquivos") { self.launch(a) }
+                }),
                 .separator,
+                MenuAction(title: "Fechar Aba", symbol: "xmark.square", enabled: (w?.tabs.count ?? 0) > 1, action: {
+                    if let w = w { self.closeTab(w, w.selectedTab) }
+                }),
                 MenuAction(title: "Fechar Janela", symbol: "xmark", enabled: has, action: {
                     if let w = w { self.close(w) }
                 }),
@@ -947,18 +1301,30 @@ final class DesktopState: ObservableObject {
                     if let w = w { self.setLayout(w, .full) }
                 }),
                 .separator,
-                MenuAction(title: "Trazer Tudo para a Frente", symbol: "macwindow.on.rectangle",
-                           enabled: windows.contains(where: { $0.isMinimized }), action: { self.bringAllToFront() }),
             ]
-            if !windows.isEmpty { items.append(.separator) }
-            for win in frontToBack.prefix(10) {
+            for s in 0..<M.spaceCount {
+                items.append(MenuAction(title: "Ir para a Mesa \(s + 1)", symbol: "rectangle.split.2x1",
+                                        checked: s == currentSpace, action: { self.switchSpace(to: s) }))
+            }
+            if let w = w {
+                items.append(.separator)
+                for s in 0..<M.spaceCount where s != w.space {
+                    items.append(MenuAction(title: "Mover Janela para a Mesa \(s + 1)", symbol: "arrow.right.square",
+                                            action: { self.moveWindow(w, toSpace: s) }))
+                }
+            }
+            items.append(.separator)
+            items.append(MenuAction(title: "Trazer Tudo para a Frente", symbol: "macwindow.on.rectangle",
+                                    enabled: frontToBack.contains(where: { $0.isMinimized }), action: { self.bringAllToFront() }))
+            if !frontToBack.isEmpty { items.append(.separator) }
+            for win in frontToBack.prefix(8) {
                 items.append(MenuAction(title: win.title, symbol: win.isMinimized ? "minus" : "macwindow",
                                         checked: isFront(win), action: { self.focus(win) }))
             }
             return items
         case "ajuda":
             return [
-                MenuAction(title: "Gestos do Touchpad", symbol: "hand.point.up.left", action: { self.helpOpen = true }),
+                MenuAction(title: "Gestos e Atalhos", symbol: "hand.point.up.left", action: { self.helpOpen = true }),
                 MenuAction(title: "Sobre o WF Desk", symbol: "info.circle", action: { self.helpOpen = true }),
             ]
         default:
@@ -968,9 +1334,10 @@ final class DesktopState: ObservableObject {
 
     private func appMenuItems(_ a: DeskApp) -> [MenuAction] {
         var items: [MenuAction] = []
-        let mine = frontToBack.filter { $0.app.id == a.id }
+        let mine = zOrder.reversed().compactMap { id in windows.first(where: { $0.id == id }) }.filter { $0.app.id == a.id }
         for w in mine.prefix(6) {
-            items.append(MenuAction(title: w.title, symbol: "macwindow", checked: isFront(w), action: { self.focus(w) }))
+            let label = w.space == currentSpace ? w.title : "\(w.title) — Mesa \(w.space + 1)"
+            items.append(MenuAction(title: label, symbol: "macwindow", checked: isFront(w), action: { self.focus(w) }))
         }
         if !mine.isEmpty { items.append(.separator) }
         if a.kind.opensInWindow {
@@ -997,7 +1364,7 @@ final class DesktopState: ObservableObject {
     }
 
     private func windowMenuItems(_ w: WindowModel) -> [MenuAction] {
-        [
+        var items: [MenuAction] = [
             MenuAction(title: "Minimizar", symbol: "minus.rectangle", action: { self.minimize(w) }),
             MenuAction(title: w.isMaximized ? "Restaurar Tamanho" : "Ampliar", symbol: "rectangle.expand.vertical",
                        action: { self.toggleMaximize(w) }),
@@ -1006,14 +1373,27 @@ final class DesktopState: ObservableObject {
             .separator,
             MenuAction(title: "Formato Celular (Vertical)", symbol: "iphone", action: { self.setLayout(w, .phone) }),
             MenuAction(title: "Formato Tela Inteira", symbol: "rectangle.inset.filled", action: { self.setLayout(w, .full) }),
-            .separator,
-            MenuAction(title: "Fechar Janela", symbol: "xmark", action: { self.close(w) }),
         ]
+        if w.supportsTabs {
+            items.append(MenuAction(title: "Nova Aba", symbol: "plus.square.on.square", action: { self.newTab(in: w) }))
+        }
+        items.append(.separator)
+        for s in 0..<M.spaceCount where s != w.space {
+            items.append(MenuAction(title: "Mover para a Mesa \(s + 1)", symbol: "arrow.right.square",
+                                    action: { self.moveWindow(w, toSpace: s) }))
+        }
+        items.append(.separator)
+        items.append(MenuAction(title: "Fechar Janela", symbol: "xmark", action: { self.close(w) }))
+        return items
     }
 
     private func pageMenuItems(_ w: WindowModel, link: String) -> [MenuAction] {
         var items: [MenuAction] = []
         if !link.isEmpty {
+            if w.supportsTabs, let url = URL(string: link) {
+                items.append(MenuAction(title: "Abrir Link em Nova Aba", symbol: "plus.square.on.square",
+                                        action: { self.newTab(in: w, url: url) }))
+            }
             items.append(MenuAction(title: "Abrir Link em Nova Janela", symbol: "plus.rectangle.on.rectangle",
                                     action: { self.openInBrowser(link) }))
             items.append(MenuAction(title: "Copiar Link", symbol: "link", action: {
@@ -1042,30 +1422,62 @@ final class DesktopState: ObservableObject {
     }
 
     private func widgetMenuItems(_ widget: WidgetItem) -> [MenuAction] {
-        [
+        var items: [MenuAction] = []
+        if widget.kind == .reminders {
+            items.append(MenuAction(title: "Limpar Concluídos", symbol: "checkmark.circle", action: {
+                self.updateWidget(widget.id) { w in
+                    w.setReminders(w.reminders.filter { !$0.done })
+                }
+            }))
+            items.append(.separator)
+        }
+        if widget.kind == .news {
+            items.append(MenuAction(title: "Atualizar Notícias", symbol: "arrow.clockwise",
+                                    action: { NewsService.shared.refresh(force: true) }))
+            items.append(.separator)
+        }
+        items += [
             MenuAction(title: "Remover Widget", symbol: "minus.circle", action: { self.removeWidget(widget.id) }),
             .separator,
             MenuAction(title: "Organizar Widgets", symbol: "square.grid.2x2", action: { self.arrangeWidgets() }),
             MenuAction(title: "Editar Widgets…", symbol: "slider.horizontal.3", action: { self.openPhoneSettings.send() }),
         ]
+        return items
     }
 
     private func desktopMenuItems(at p: CGPoint) -> [MenuAction] {
         var items: [MenuAction] = [
             MenuAction(title: "Alterar Papel de Parede…", symbol: "photo", action: { self.openPhoneSettings.send() }),
+            MenuAction(title: "Abrir Arquivos", symbol: "folder", action: { if let a = self.app("arquivos") { self.launch(a) } }),
+            MenuAction(title: "Nova Pasta na Mesa", symbol: "folder.badge.plus", action: { self.newDesktopFolder() }),
+            MenuAction(title: "Importar Arquivos para a Mesa…", symbol: "square.and.arrow.down",
+                       action: { self.requestImport.send("Mesa") }),
             .separator,
         ]
         for kind in WidgetKind.allCases {
-            items.append(MenuAction(title: "Adicionar Widget: \(kind.title)", symbol: kind.symbol,
+            items.append(MenuAction(title: "Adicionar \(kind.title)", symbol: kind.symbol,
                                     action: { self.addWidget(kind, at: p) }))
         }
         items += [
             .separator,
             MenuAction(title: "Organizar Widgets", symbol: "square.grid.2x2", enabled: !widgets.isEmpty,
                        action: { self.arrangeWidgets() }),
-            MenuAction(title: "Mostrar Launchpad", symbol: "square.grid.3x3.fill", action: { self.toggleLaunchpad() }),
+            MenuAction(title: draw.active ? "Sair do Modo Desenho" : "Modo Desenho", symbol: "pencil.tip",
+                       action: { self.toggleDrawMode() }),
         ]
+        if !draw.strokes.isEmpty {
+            items.append(MenuAction(title: "Salvar Desenho em Arquivos", symbol: "square.and.arrow.down",
+                                    action: { self.saveDrawing() }))
+            items.append(MenuAction(title: "Apagar Desenho", symbol: "trash", action: { self.draw.clear() }))
+        }
         return items
+    }
+
+    private func updateWidget(_ id: UUID, _ change: (inout WidgetItem) -> Void) {
+        guard let i = widgets.firstIndex(where: { $0.id == id }) else { return }
+        var w = widgets[i]
+        change(&w)
+        widgets[i] = w
     }
 
     // MARK: - Copiar e colar
@@ -1080,6 +1492,10 @@ final class DesktopState: ObservableObject {
             if cut { w.webView.evaluateJavaScript(WebScripts.command("delete")) }
             self?.showToast(cut ? "Recortado" : "Copiado")
         }
+    }
+
+    func copyFromFront() {
+        if let w = frontWindow { copySelection(w, cut: false) }
     }
 
     func pasteFromClipboard() {
@@ -1105,11 +1521,15 @@ final class DesktopState: ObservableObject {
         if keyboardTarget != target { keyboardTarget = target }
     }
 
-    private func beginAddressEdit(_ w: WindowModel) {
+    func beginAddressEdit(_ w: WindowModel) {
         if w.isFullScreen { exitFullScreen(w) }
         setTarget(.address(w.id))
         w.isEditingAddress = true
         w.addressReplaceOnType = true
+    }
+
+    func focusAddressBar() {
+        if let w = frontWindow { beginAddressEdit(w) }
     }
 
     func typeText(_ text: String) {
@@ -1139,8 +1559,26 @@ final class DesktopState: ObservableObject {
                 if i < parts.count - 1 { w.webView.evaluateJavaScript(WebScripts.enter) }
             }
         case .note(let id):
-            guard let i = widgets.firstIndex(where: { $0.id == id }) else { return }
-            widgets[i].text += text
+            guard let widget = widgets.first(where: { $0.id == id }) else { return }
+            if widget.kind == .reminders {
+                updateWidget(id) { w in
+                    for ch in text {
+                        if ch == "\n" {
+                            let item = w.extra.trimmingCharacters(in: .whitespaces)
+                            if !item.isEmpty {
+                                var list = w.reminders
+                                list.append((done: false, text: item))
+                                w.setReminders(list)
+                            }
+                            w.extra = ""
+                        } else {
+                            w.extra.append(ch)
+                        }
+                    }
+                }
+            } else {
+                updateWidget(id) { $0.text += text }
+            }
         }
     }
 
@@ -1160,9 +1598,32 @@ final class DesktopState: ObservableObject {
         case .web(let id):
             window(id)?.webView.evaluateJavaScript(WebScripts.deleteBackward)
         case .note(let id):
-            guard let i = widgets.firstIndex(where: { $0.id == id }), !widgets[i].text.isEmpty else { return }
-            widgets[i].text.removeLast()
+            updateWidget(id) { w in
+                if w.kind == .reminders {
+                    if !w.extra.isEmpty { w.extra.removeLast() }
+                } else if !w.text.isEmpty {
+                    w.text.removeLast()
+                }
+            }
         }
+    }
+
+    /// Tecla física enviada para a página da frente (jogos e atalhos dos sites).
+    /// Retorna false quando a tecla deve seguir o caminho normal (digitação).
+    func forwardKey(down: Bool, key: String, code: String, keyCode: Int, shift: Bool) -> Bool {
+        guard !locked, keyboardTarget == .idle, popup == nil, !launchpadOpen, let w = frontWindow else { return false }
+        w.webView.evaluateJavaScript(WebScripts.key(down ? "keydown" : "keyup", key: key, code: code,
+                                                    keyCode: keyCode, shift: shift))
+        return true
+    }
+
+    /// Esc: fecha menus, Launchpad, ajuda ou sai da tela cheia.
+    func escapePressed() -> Bool {
+        if popup != nil { popup = nil; return true }
+        if helpOpen { helpOpen = false; return true }
+        if launchpadOpen { toggleLaunchpad(); return true }
+        if keyboardTarget != .idle { setTarget(.idle); return true }
+        return false
     }
 
     // MARK: - Mouse
@@ -1188,6 +1649,7 @@ final class DesktopState: ObservableObject {
         }
 
         pointer.position = p
+        if draw.active { draw.add(p) }
         continueDrag()
 
         // Com um menu da barra aberto, passar sobre outro título troca de menu.
@@ -1238,6 +1700,10 @@ final class DesktopState: ObservableObject {
 
         // Barra de menus
         if menuBarVisible(p) && menuBarFrame.contains(p) {
+            if let space = spacesPlaced().first(where: { $0.rect.insetBy(dx: -2, dy: -4).contains(p) }) {
+                switchSpace(to: space.item)
+                return
+            }
             if let hit = menuBarPlaced().first(where: { $0.rect.contains(p) }) {
                 openMenuBarMenu(hit)
             }
@@ -1262,11 +1728,56 @@ final class DesktopState: ObservableObject {
 
         // Widgets
         if let widget = widgets.last(where: { widgetFrame($0).contains(p) }) {
-            setTarget(widget.kind == .notes ? .note(widget.id) : .idle)
+            widgetClicked(widget, at: CGPoint(x: p.x - widget.origin.x, y: p.y - widget.origin.y))
             return
         }
 
+        // Ícones da Mesa (dois cliques abrem)
+        if let file = desktopIconAt(p) {
+            desktopIconClicked(file)
+            return
+        }
+
+        selectedDesktopFile = nil
         setTarget(.idle)
+    }
+
+    private func widgetClicked(_ widget: WidgetItem, at local: CGPoint) {
+        switch widget.kind {
+        case .notes:
+            setTarget(.note(widget.id))
+        case .reminders:
+            let size = widget.kind.size
+            if local.y >= size.height - WidgetGeo.pad - 30 {
+                setTarget(.note(widget.id))
+                return
+            }
+            let row = Int((local.y - WidgetGeo.reminderTop) / WidgetGeo.reminderRow)
+            let list = widget.reminders
+            if local.y >= WidgetGeo.reminderTop, row >= 0, row < min(list.count, WidgetGeo.reminderMax) {
+                updateWidget(widget.id) { w in
+                    var items = w.reminders
+                    items[row].done.toggle()
+                    w.setReminders(items)
+                }
+            }
+            setTarget(.idle)
+        case .news:
+            let row = Int((local.y - WidgetGeo.newsTop) / WidgetGeo.newsRow)
+            let items = NewsService.shared.items
+            if local.y >= WidgetGeo.newsTop, row >= 0, row < min(items.count, WidgetGeo.newsMax) {
+                openInBrowser(items[row].link)
+            }
+            setTarget(.idle)
+        case .music:
+            let music = MusicService.shared
+            if WidgetGeo.musicButton(0).contains(local) { music.previous() }
+            if WidgetGeo.musicButton(1).contains(local) { music.togglePlay() }
+            if WidgetGeo.musicButton(2).contains(local) { music.next() }
+            setTarget(.idle)
+        default:
+            setTarget(.idle)
+        }
     }
 
     /// Clique direito (toque com dois dedos no touchpad).
@@ -1301,21 +1812,27 @@ final class DesktopState: ObservableObject {
         if let w = windowAt(p) {
             focus(w)
             let f = w.frame
-            if WinGeo.title(f).contains(p) {
-                showMenu(windowMenuItems(w), at: p)
-            } else if WinGeo.content(f).contains(p) {
-                let c = WinGeo.content(f)
+            let c = contentRect(w)
+            if c.contains(p) {
                 let local = CGPoint(x: p.x - c.minX, y: p.y - c.minY)
                 w.webView.evaluateJavaScript(WebScripts.link(at: local)) { [weak self] result, _ in
                     guard let self = self else { return }
                     self.showMenu(self.pageMenuItems(w, link: (result as? String) ?? ""), at: p)
                 }
+            } else if WinGeo.title(f).contains(p) || (w.showsTabBar && WinGeo.tabBar(f).contains(p)) {
+                showMenu(windowMenuItems(w), at: p)
             }
             return
         }
 
         if let widget = widgets.last(where: { widgetFrame($0).contains(p) }) {
             showMenu(widgetMenuItems(widget), at: p)
+            return
+        }
+
+        if let file = desktopIconAt(p) {
+            selectedDesktopFile = file
+            showMenu(desktopIconMenuItems(file), at: p)
             return
         }
 
@@ -1330,7 +1847,9 @@ final class DesktopState: ObservableObject {
             toggleLaunchpad()
         case .app(let id):
             guard let a = app(id) else { return }
-            if a.kind.opensInWindow, let w = frontToBack.first(where: { $0.app.id == id }) {
+            let mine = zOrder.reversed().compactMap { zid in windows.first(where: { $0.id == zid }) }
+                .filter { $0.app.id == id }
+            if a.kind.opensInWindow, let w = mine.first(where: { $0.space == currentSpace }) ?? mine.first {
                 focus(w)
             } else {
                 launch(a)
@@ -1354,15 +1873,26 @@ final class DesktopState: ObservableObject {
                 if w.webView.canGoForward { w.webView.goForward() }
                 return
             }
-            if WinGeo.reload(f).contains(p) {
+            if w.supportsTabs && WinGeo.newTabButton(f).contains(p) { newTab(in: w); return }
+            if reloadRect(w).contains(p) {
                 setTarget(.idle)
                 if w.webView.isLoading { w.webView.stopLoading() } else { w.reloadPage() }
                 return
             }
-            if WinGeo.address(f).contains(p) { beginAddressEdit(w); return }
+            if addressRect(w).contains(p) { beginAddressEdit(w); return }
         }
 
-        let c = WinGeo.content(f)
+        // Barra de abas
+        if w.showsTabBar && WinGeo.tabBar(f).contains(p) {
+            for i in 0..<w.tabs.count {
+                let r = WinGeo.tab(f, i, w.tabs.count)
+                if WinGeo.tabClose(r).contains(p) { closeTab(w, i); return }
+                if r.contains(p) { selectTab(w, i); return }
+            }
+            return
+        }
+
+        let c = contentRect(w)
         guard c.contains(p) else { return }
         let local = CGPoint(x: p.x - c.minX, y: p.y - c.minY)
         let id = w.id
@@ -1380,7 +1910,7 @@ final class DesktopState: ObservableObject {
         guard !locked, !launchpadOpen else { return }
         let p = pointer.position
         guard let w = windowAt(p) else { return }
-        let c = WinGeo.content(w.frame)
+        let c = contentRect(w)
         guard c.contains(p) else { return }
         let local = CGPoint(x: p.x - c.minX, y: p.y - c.minY)
         w.webView.evaluateJavaScript(WebScripts.scroll(at: local, dx: delta.width, dy: delta.height))
@@ -1391,7 +1921,7 @@ final class DesktopState: ObservableObject {
         pointer.pressed = true
         guard !locked else { return }
         let p = pointer.position
-        guard popup == nil, !launchpadOpen, !helpOpen else { return }
+        guard popup == nil, !launchpadOpen, !helpOpen, !draw.active else { return }
         if menuBarVisible(p) && menuBarFrame.contains(p) { return }
         if dockVisible && dockFrame.contains(p) { return }
 
@@ -1404,7 +1934,8 @@ final class DesktopState: ObservableObject {
                 return
             }
             let onControl = WinGeo.lights(f).contains(p) || WinGeo.back(f).contains(p)
-                || WinGeo.forward(f).contains(p) || WinGeo.address(f).contains(p)
+                || WinGeo.forward(f).contains(p) || addressRect(w).contains(p)
+                || (w.supportsTabs && WinGeo.newTabButton(f).contains(p))
             if WinGeo.title(f).contains(p) && !onControl {
                 if w.isMaximized {
                     let r = w.restoreFrame
@@ -1449,11 +1980,6 @@ final class DesktopState: ObservableObject {
             widgets[i].origin = CGPoint(x: min(max(area.minX, p.x - grab.width), area.maxX - size.width),
                                         y: min(max(area.minY, p.y - grab.height), area.maxY - size.height))
         }
-    }
-
-    var isDragging: Bool {
-        if case .none = drag { return false }
-        return true
     }
 
     func pressEnded() {

@@ -14,14 +14,19 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: WF Desk
-        CFBundleShortVersionString: "0.3.0"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "4"
         CFBundleURLTypes:
           - CFBundleURLName: com.wfcode.wfdesk
             CFBundleURLSchemes:
               - wfdesk
         NSFaceIDUsageDescription: Usado para desbloquear o WF Desk.
         NSPhotoLibraryUsageDescription: Usado para escolher o papel de parede.
+        NSAppleMusicUsageDescription: Usado pelo widget Música para mostrar e controlar o que está tocando.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIBackgroundModes:
+          - audio
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -37,5 +42,5 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
-        MARKETING_VERSION: "0.3.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: "4"

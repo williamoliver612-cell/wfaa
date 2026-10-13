@@ -1,17 +1,21 @@
 import UIKit
 import SwiftUI
 import Combine
+import UniformTypeIdentifiers
 
-/// Tela do iPhone: touchpad, botões rápidos e teclado.
-final class TouchpadViewController: UIViewController {
+/// Tela do iPhone: touchpad, botões rápidos, teclado e modo desenho.
+final class TouchpadViewController: UIViewController, UIDocumentPickerDelegate {
     private let state = DesktopState.shared
     private let statusLabel = UILabel()
     private let pad = TouchpadView()
     private let keyInput = KeyInputView()
     private let lockOverlay = UIView()
+    private let drawBar = UIStackView()
+    private var importDestination = "Documentos"
     private var bag = Set<AnyCancellable>()
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var canBecomeFirstResponder: Bool { true }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -33,13 +37,16 @@ final class TouchpadViewController: UIViewController {
             makeButton("Launchpad", "square.grid.3x3.fill") { [weak self] in self?.state.toggleLaunchpad() },
             makeButton("Voltar", "chevron.left") { [weak self] in self?.state.goBackInFrontWindow() },
             makeButton("Teclado", "keyboard") { [weak self] in self?.toggleKeyboard() },
+            makeButton("Desenhar", "pencil.tip") { [weak self] in self?.state.toggleDrawMode() },
             makeButton("Ajustes", "gearshape.fill") { [weak self] in self?.showSettings() },
         ])
         buttons.axis = .horizontal
         buttons.distribution = .fillEqually
-        buttons.spacing = 10
+        buttons.spacing = 8
 
-        for v in [header, pad, buttons, keyInput] as [UIView] {
+        setupDrawBar()
+
+        for v in [header, pad, drawBar, buttons, keyInput] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
@@ -53,10 +60,14 @@ final class TouchpadViewController: UIViewController {
             pad.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 16),
             pad.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
             pad.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
-            pad.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -12),
+            pad.bottomAnchor.constraint(equalTo: drawBar.topAnchor, constant: -10),
 
-            buttons.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
-            buttons.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            drawBar.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
+            drawBar.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            drawBar.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -10),
+
+            buttons.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 12),
+            buttons.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -12),
             buttons.heightAnchor.constraint(equalToConstant: 64),
             buttons.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -12),
 
@@ -82,12 +93,22 @@ final class TouchpadViewController: UIViewController {
             self?.state.pressBegan()
         }
         pad.onDragEnded = { [weak self] in self?.state.pressEnded() }
+        pad.onStrokeBegan = { [weak self] in self?.state.strokeBegan() }
+        pad.onStrokeEnded = { [weak self] in self?.state.strokeEnded() }
 
         keyInput.onText = { [weak self] text in self?.state.typeText(text) }
         keyInput.onDelete = { [weak self] in self?.state.deleteBackward() }
 
         setupLockOverlay()
+        bindState()
+    }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !keyInput.isFirstResponder { becomeFirstResponder() }
+    }
+
+    private func bindState() {
         state.$externalConnected
             .combineLatest(state.$screenSize)
             .receive(on: DispatchQueue.main)
@@ -100,6 +121,16 @@ final class TouchpadViewController: UIViewController {
             .sink { [weak self] _ in self?.showSettings() }
             .store(in: &bag)
 
+        state.requestImport
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] dest in self?.presentImporter(destination: dest) }
+            .store(in: &bag)
+
+        state.requestShare
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] urls in self?.presentShare(urls) }
+            .store(in: &bag)
+
         // Abre o teclado sozinho quando um campo de texto é clicado no monitor.
         state.$keyboardTarget
             .removeDuplicates()
@@ -107,7 +138,10 @@ final class TouchpadViewController: UIViewController {
             .sink { [weak self] target in
                 guard let self = self else { return }
                 if target == .idle {
-                    if self.keyInput.isFirstResponder { self.keyInput.resignFirstResponder() }
+                    if self.keyInput.isFirstResponder {
+                        self.keyInput.resignFirstResponder()
+                        self.becomeFirstResponder()
+                    }
                 } else if !self.keyInput.isFirstResponder && self.presentedViewController == nil {
                     self.keyInput.becomeFirstResponder()
                 }
@@ -127,7 +161,58 @@ final class TouchpadViewController: UIViewController {
                 }
             }
             .store(in: &bag)
+
+        state.draw.$active
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] active in
+                guard let self = self else { return }
+                self.pad.drawMode = active
+                UIView.animate(withDuration: 0.2) { self.drawBar.isHidden = !active }
+            }
+            .store(in: &bag)
     }
+
+    // MARK: Modo desenho
+
+    private func setupDrawBar() {
+        drawBar.axis = .horizontal
+        drawBar.spacing = 8
+        drawBar.distribution = .fill
+        drawBar.alignment = .center
+        drawBar.isHidden = true
+
+        for hex in DrawModel.colors {
+            let b = UIButton(type: .system)
+            b.backgroundColor = UIColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                                        blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+            b.layer.cornerRadius = 15
+            b.layer.borderWidth = 2
+            b.layer.borderColor = UIColor(white: 1, alpha: 0.4).cgColor
+            b.widthAnchor.constraint(equalToConstant: 30).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            b.addAction(UIAction { [weak self] _ in self?.state.draw.color = hex }, for: .touchUpInside)
+            drawBar.addArrangedSubview(b)
+        }
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        drawBar.addArrangedSubview(spacer)
+        drawBar.addArrangedSubview(smallButton("arrow.uturn.backward") { [weak self] in self?.state.draw.undo() })
+        drawBar.addArrangedSubview(smallButton("trash") { [weak self] in self?.state.draw.clear() })
+        drawBar.addArrangedSubview(smallButton("square.and.arrow.down") { [weak self] in self?.state.saveDrawing() })
+        drawBar.heightAnchor.constraint(equalToConstant: 36).isActive = true
+    }
+
+    private func smallButton(_ symbol: String, action: @escaping () -> Void) -> UIButton {
+        var config = UIButton.Configuration.filled()
+        config.image = UIImage(systemName: symbol)
+        config.baseBackgroundColor = UIColor(white: 0.18, alpha: 1)
+        config.baseForegroundColor = .white
+        config.cornerStyle = .capsule
+        return UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+    }
+
+    // MARK: Bloqueio
 
     private func setupLockOverlay() {
         lockOverlay.backgroundColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.97)
@@ -179,6 +264,8 @@ final class TouchpadViewController: UIViewController {
         }
     }
 
+    // MARK: Ajustes, importar, compartilhar
+
     private func showSettings() {
         guard presentedViewController == nil, !state.locked else { return }
         keyInput.resignFirstResponder()
@@ -189,9 +276,35 @@ final class TouchpadViewController: UIViewController {
         present(host, animated: true)
     }
 
+    private func presentImporter(destination: String) {
+        guard presentedViewController == nil, !state.locked else { return }
+        importDestination = destination
+        keyInput.resignFirstResponder()
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let count = FileService.importFiles(urls, to: importDestination)
+        state.showToast(count == 1 ? "1 arquivo importado" : "\(count) arquivos importados")
+        state.refreshFileManagers()
+    }
+
+    private func presentShare(_ urls: [URL]) {
+        guard !urls.isEmpty, presentedViewController == nil else { return }
+        keyInput.resignFirstResponder()
+        let sheet = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = view
+        present(sheet, animated: true)
+        state.showToast("Escolha no iPhone onde compartilhar")
+    }
+
     private func toggleKeyboard() {
         if keyInput.isFirstResponder {
             keyInput.resignFirstResponder()
+            becomeFirstResponder()
         } else {
             keyInput.becomeFirstResponder()
         }
@@ -206,7 +319,114 @@ final class TouchpadViewController: UIViewController {
         config.baseBackgroundColor = UIColor(white: 0.16, alpha: 1)
         config.baseForegroundColor = .white
         config.cornerStyle = .large
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+            var a = attrs
+            a.font = UIFont.systemFont(ofSize: 11, weight: .medium)
+            return a
+        }
         return UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+    }
+
+    // MARK: Teclado físico (atalhos e teclas para jogos)
+
+    override var keyCommands: [UIKeyCommand]? {
+        let list: [(String, UIKeyModifierFlags, Selector, String)] = [
+            ("t", .command, #selector(cmdNewTab), "Nova aba"),
+            ("w", .command, #selector(cmdCloseTab), "Fechar aba"),
+            ("n", .command, #selector(cmdNewWindow), "Nova janela"),
+            ("l", .command, #selector(cmdAddress), "Barra de endereço"),
+            ("r", .command, #selector(cmdReload), "Recarregar"),
+            (" ", .command, #selector(cmdLaunchpad), "Launchpad"),
+            ("f", .command, #selector(cmdFullScreen), "Tela cheia"),
+            ("c", .command, #selector(cmdCopy), "Copiar"),
+            ("v", .command, #selector(cmdPaste), "Colar"),
+            ("=", .command, #selector(cmdZoomIn), "Aumentar zoom"),
+            ("-", .command, #selector(cmdZoomOut), "Diminuir zoom"),
+            ("]", .command, #selector(cmdNextTab), "Próxima aba"),
+            ("[", .command, #selector(cmdPrevTab), "Aba anterior"),
+            (UIKeyCommand.inputRightArrow, .control, #selector(cmdNextSpace), "Próxima mesa"),
+            (UIKeyCommand.inputLeftArrow, .control, #selector(cmdPrevSpace), "Mesa anterior"),
+        ]
+        return list.map { input, flags, action, title in
+            let command = UIKeyCommand(title: title, action: action, input: input, modifierFlags: flags)
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+    }
+
+    @objc private func cmdNewTab() { state.newTab() }
+    @objc private func cmdCloseTab() { state.closeTabOrWindow() }
+    @objc private func cmdNewWindow() { if let b = state.app("navegador") { state.open(b) } }
+    @objc private func cmdAddress() { state.focusAddressBar() }
+    @objc private func cmdReload() { state.frontWindow?.reloadPage() }
+    @objc private func cmdLaunchpad() { state.toggleLaunchpad() }
+    @objc private func cmdFullScreen() { if let w = state.frontWindow { state.toggleFullScreen(w) } }
+    @objc private func cmdCopy() { state.copyFromFront() }
+    @objc private func cmdPaste() { state.pasteFromClipboard() }
+    @objc private func cmdZoomIn() { state.frontWindow?.zoom(by: 0.1) }
+    @objc private func cmdZoomOut() { state.frontWindow?.zoom(by: -0.1) }
+    @objc private func cmdNextTab() { state.cycleTab(1) }
+    @objc private func cmdPrevTab() { state.cycleTab(-1) }
+    @objc private func cmdNextSpace() { state.switchSpace(to: state.currentSpace + 1) }
+    @objc private func cmdPrevSpace() { state.switchSpace(to: state.currentSpace - 1) }
+
+    /// Teclas soltas (setas, espaço, WASD...) vão para a página da frente — útil para jogos.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var handled = false
+        for press in presses {
+            guard let key = press.key else { continue }
+            if key.keyCode == .keyboardEscape, state.escapePressed() { handled = true; continue }
+            if key.modifierFlags.contains(.command) || key.modifierFlags.contains(.control) { continue }
+            let info = KeyMap.info(for: key)
+            if state.forwardKey(down: true, key: info.key, code: info.code, keyCode: info.keyCode,
+                                shift: key.modifierFlags.contains(.shift)) {
+                handled = true
+            }
+        }
+        if !handled { super.pressesBegan(presses, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var handled = false
+        for press in presses {
+            guard let key = press.key else { continue }
+            if key.modifierFlags.contains(.command) || key.modifierFlags.contains(.control) { continue }
+            let info = KeyMap.info(for: key)
+            if state.forwardKey(down: false, key: info.key, code: info.code, keyCode: info.keyCode,
+                                shift: key.modifierFlags.contains(.shift)) {
+                handled = true
+            }
+        }
+        if !handled { super.pressesEnded(presses, with: event) }
+    }
+}
+
+/// Converte uma tecla física para os nomes usados pelas páginas web.
+enum KeyMap {
+    static func info(for key: UIKey) -> (key: String, code: String, keyCode: Int) {
+        switch key.keyCode {
+        case .keyboardUpArrow: return ("ArrowUp", "ArrowUp", 38)
+        case .keyboardDownArrow: return ("ArrowDown", "ArrowDown", 40)
+        case .keyboardLeftArrow: return ("ArrowLeft", "ArrowLeft", 37)
+        case .keyboardRightArrow: return ("ArrowRight", "ArrowRight", 39)
+        case .keyboardSpacebar: return (" ", "Space", 32)
+        case .keyboardReturnOrEnter: return ("Enter", "Enter", 13)
+        case .keyboardEscape: return ("Escape", "Escape", 27)
+        case .keyboardTab: return ("Tab", "Tab", 9)
+        case .keyboardDeleteOrBackspace: return ("Backspace", "Backspace", 8)
+        case .keyboardLeftShift: return ("Shift", "ShiftLeft", 16)
+        case .keyboardRightShift: return ("Shift", "ShiftRight", 16)
+        default:
+            let chars = key.charactersIgnoringModifiers
+            let upper = chars.uppercased()
+            if let scalar = upper.unicodeScalars.first, upper.count == 1 {
+                let v = Int(scalar.value)
+                if v >= 65 && v <= 90 { return (key.characters, "Key" + upper, v) }
+                if v >= 48 && v <= 57 { return (key.characters, "Digit" + upper, v) }
+                return (key.characters, upper, v)
+            }
+            return (chars, chars, 0)
+        }
     }
 }
 
@@ -218,7 +438,23 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
     var onScroll: ((CGSize) -> Void)?
     var onDragBegan: (() -> Void)?
     var onDragEnded: (() -> Void)?
+    var onStrokeBegan: (() -> Void)?
+    var onStrokeEnded: (() -> Void)?
 
+    /// No modo desenho, deslizar um dedo desenha.
+    var drawMode = false {
+        didSet { hint.text = drawMode ? "Deslize para desenhar na tela\nDois dedos = mover o cursor sem desenhar" : Self.defaultHint }
+    }
+
+    private static let defaultHint = """
+    Deslize para mover o cursor
+    Toque para clicar • Dois dedos tocando = clique direito
+    Dois dedos deslizando = rolar
+    Toque e arraste, segure e arraste
+    ou três dedos = arrastar janelas e widgets
+    """
+
+    private let hint = UILabel()
     private var lastPan = CGPoint.zero
     private var lastScroll = CGPoint.zero
     private var lastPress = CGPoint.zero
@@ -226,6 +462,7 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
     private var lastTapDate = Date.distantPast
     private var dragging = false        // arrasto ativo (qualquer gesto)
     private var tapDragging = false     // toque + arraste
+    private var stroking = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -244,14 +481,7 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
         layer.borderColor = UIColor(white: 1, alpha: 0.08).cgColor
         isMultipleTouchEnabled = true
 
-        let hint = UILabel()
-        hint.text = """
-        Deslize para mover o cursor
-        Toque para clicar • Dois dedos tocando = clique direito
-        Dois dedos deslizando = rolar
-        Toque e arraste, segure e arraste
-        ou três dedos = arrastar janelas e widgets
-        """
+        hint.text = Self.defaultHint
         hint.numberOfLines = 0
         hint.textAlignment = .center
         hint.font = .systemFont(ofSize: 13)
@@ -298,7 +528,7 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func beginDrag() {
-        guard !dragging else { return }
+        guard !dragging, !drawMode else { return }
         dragging = true
         onDragBegan?()
     }
@@ -314,19 +544,26 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
         switch g.state {
         case .began:
             lastPan = t
-            // Toque e, logo em seguida, arraste = arrastar (como no trackpad do Mac).
-            if Date().timeIntervalSince(lastTapDate) < 0.35 && !dragging {
+            if drawMode {
+                stroking = true
+                onStrokeBegan?()
+            } else if Date().timeIntervalSince(lastTapDate) < 0.35 && !dragging {
+                // Toque e, logo em seguida, arraste = arrastar (como no trackpad do Mac).
                 tapDragging = true
                 beginDrag()
             }
         case .changed:
             if dragging && !tapDragging { return } // arrasto controlado por outro gesto
             let v = g.velocity(in: self)
-            let gain: CGFloat = tapDragging ? 2.2 : 1.6 + min(hypot(v.x, v.y) / 600, 3.0)
+            let gain: CGFloat = (tapDragging || drawMode) ? 2.2 : 1.6 + min(hypot(v.x, v.y) / 600, 3.0)
             onMove?(CGSize(width: (t.x - lastPan.x) * gain, height: (t.y - lastPan.y) * gain))
             lastPan = t
         default:
             lastPan = .zero
+            if stroking {
+                stroking = false
+                onStrokeEnded?()
+            }
             if tapDragging {
                 tapDragging = false
                 endDrag()
@@ -340,7 +577,12 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
         case .began:
             lastScroll = t
         case .changed:
-            onScroll?(CGSize(width: -(t.x - lastScroll.x) * 2.5, height: -(t.y - lastScroll.y) * 2.5))
+            if drawMode {
+                // No modo desenho, dois dedos movem o cursor sem desenhar.
+                onMove?(CGSize(width: (t.x - lastScroll.x) * 2.2, height: (t.y - lastScroll.y) * 2.2))
+            } else {
+                onScroll?(CGSize(width: -(t.x - lastScroll.x) * 2.5, height: -(t.y - lastScroll.y) * 2.5))
+            }
             lastScroll = t
         default:
             lastScroll = .zero
@@ -363,6 +605,7 @@ final class TouchpadView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handlePress(_ g: UILongPressGestureRecognizer) {
+        guard !drawMode else { return }
         let p = g.location(in: self)
         switch g.state {
         case .began:

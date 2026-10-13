@@ -3,6 +3,16 @@ import CoreGraphics
 
 /// Scripts injetados nas páginas para simular mouse e teclado.
 enum WebScripts {
+    /// Ponte das páginas internas (Arquivos, Editor, AudioWorkFlow) com o app.
+    static let bridge = """
+        window.WF={_id:0,_p:{},
+          call:function(cmd,args){var id=++this._id,self=this;return new Promise(function(res,rej){
+            self._p[id]={res:res,rej:rej};
+            window.webkit.messageHandlers.wf.postMessage({id:id,cmd:cmd,args:args||{}});});},
+          _reply:function(id,ok,data){var p=this._p[id];if(!p)return;delete this._p[id];if(ok){p.res(data);}else{p.rej(data);}}
+        };
+        """
+
     static func jsString(_ text: String) -> String {
         if let data = try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed),
            let encoded = String(data: data, encoding: .utf8) {
@@ -25,7 +35,8 @@ enum WebScripts {
           function fire(t,P){try{el.dispatchEvent(new P(t,o));}catch(e){}}
           fire('pointerdown',PE);fire('mousedown',MouseEvent);
           var f=el.closest?el.closest('input,textarea,select,button,a,[contenteditable],[tabindex]'):null;
-          try{ if(f&&f.focus){f.focus();}else if(el.focus){el.focus();} }catch(e){}
+          var keep=el.closest?el.closest('[data-nofocus]'):null;
+          try{ if(!keep){ if(f&&f.focus){f.focus();}else if(el.focus){el.focus();} } }catch(e){}
           o.buttons=0;
           fire('pointerup',PE);fire('mouseup',MouseEvent);fire('click',MouseEvent);
           var a=document.activeElement;
@@ -112,6 +123,18 @@ enum WebScripts {
           var s=window.getSelection(); return s?s.toString():'';
         })();
         """
+
+    /// Tecla física (teclado Bluetooth) enviada à página — usada por jogos e atalhos dos sites.
+    static func key(_ type: String, key: String, code: String, keyCode: Int, shift: Bool) -> String {
+        """
+        (function(){
+          var t=document.activeElement||document.body||document.documentElement;
+          var o={key:\(jsString(key)),code:\(jsString(code)),keyCode:\(keyCode),which:\(keyCode),shiftKey:\(shift ? "true" : "false"),bubbles:true,cancelable:true};
+          try{t.dispatchEvent(new KeyboardEvent(\(jsString(type)),o));}catch(e){}
+          return 0;
+        })();
+        """
+    }
 
     static func command(_ name: String) -> String {
         "(function(){try{document.execCommand(\(jsString(name)));}catch(e){}return 0;})();"

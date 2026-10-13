@@ -1,44 +1,41 @@
-# WF Desk — modo desktop para iPhone (v0.3)
+# WF Desk — modo desktop para iPhone (v0.4)
 
 Liga o iPhone num monitor e abre uma área de trabalho em 1080p no estilo macOS.
 O iPhone vira trackpad e teclado.
 
-## O que tem
+## Área de trabalho
+- Barra de menus funcional (WF, app, Arquivo, Editar, Visualizar, Janela, Ajuda) e indicador de Mesas.
+- Dock com ampliação e menus de contexto; Launchpad em seções (Ferramentas, Apps Web, iPhone, Atalhos).
+- **Ícones na área de trabalho**: o que estiver na pasta *Mesa* aparece no canto direito.
+  Dois cliques abrem; clique direito = abrir, compartilhar, mover para a Lixeira.
+- **Mesas (Spaces)**: 4 áreas de trabalho com janelas separadas (números na barra de menus, ⌃← / ⌃→).
+- **Navegador com abas** (botão +, ⌘T, ⌘W, ⌘[ ⌘]); downloads vão para Arquivos › Downloads.
+- Janelas: tela cheia (botão verde), formato celular ou tela inteira, mover entre mesas.
 
-- **Barra de menus funcional**: WF, app ativo, Arquivo, Editar (desfazer, copiar,
-  colar, selecionar tudo), Visualizar (zoom, versão computador/celular, tela cheia),
-  Janela (minimizar, ampliar, formato celular/tela inteira, lista de janelas) e Ajuda.
-  Com um menu aberto, passar o cursor sobre outro título troca de menu.
-- **Clique direito** (toque com dois dedos) no Dock, nas janelas, nas páginas
-  (abrir link em nova janela, copiar link), nos widgets e na área de trabalho.
-- **Dock** com ampliação, nome do app, ponto nos apps abertos e menu de contexto
-  (nova janela, abrir em formato celular ou tela cheia, manter no Dock, encerrar).
-- **Launchpad** separado em Apps Web, Apps do iPhone e Atalhos.
-- **Janelas estilo Safari**. Botão verde = tela cheia (barra de menus aparece ao levar
-  o cursor ao topo, Dock ao levar à borda de baixo).
-- **Apps do iPhone**: WhatsApp, Instagram, YouTube, Spotify, Fotos, Música, Notas,
-  Arquivos etc. abrem no iPhone (o iOS não permite mostrá-los dentro de outro app);
-  o monitor espelha o app e, ao voltar, a sessão continua igual.
-- **Atalhos do app Atalhos**: rodam pelo nome e voltam sozinhos para o WF Desk.
-- **Apps internos**: Calculadora e DeskGames (jogos online e na nuvem).
-- **Apps web novos**: ChatGPT, Google AI Studio, CapCut Online, OpenMaps (OpenStreetMap).
-- **Widgets** arrastáveis: Relógio, Calendário, Clima, Bateria e Notas.
-- **Bloqueio** com Face ID ou código do iPhone.
-- **Backup e restauração** de toda a configuração num arquivo.
-- **Sessão salva** automaticamente.
+## Ferramentas
+- **Arquivos**: pastas, importar do iPhone, renomear, etiquetas, busca, copiar/mover, Lixeira, compartilhar.
+- **Archive Manager**: compactar em .zip e extrair (no Gestor de Arquivos).
+- **Glass Viewer**: abre PDF, Word, Excel, PowerPoint, Pages, Numbers, Keynote, imagens e vídeos.
+- **Editor de Texto**: salvar, exportar em PDF ou imagem.
+- **AudioWorkFlow**: tocar, converter (M4A/WAV) e criar álbuns.
+- Calculadora, DeskGames, ChatGPT, AI Studio, CapCut Online, Canva, OpenMaps.
 
-## Gestos no iPhone
+## Widgets (arrastáveis)
+Relógio, Calendário, Clima, Bateria, Notas, Fusos Horários, Lembretes, Cotações,
+Notícias (g1), Música (app Música) e Monitorização.
 
-| Gesto | Ação |
-|---|---|
-| Deslizar 1 dedo | Move o cursor |
-| Tocar | Clique |
-| Tocar com 2 dedos | Clique direito |
-| Deslizar 2 dedos | Rolar |
-| Tocar e logo arrastar / segurar e arrastar / 3 dedos | Arrastar janelas e widgets |
+## Personalização
+Temas (Escuro, Claro, Liquid Glass, Neon, Minimal), cor de destaque, fontes próprias (.ttf/.otf),
+papéis de parede ou foto do iPhone.
+
+## Extras
+- **Modo desenho**: botão Desenhar no iPhone; desenha por cima de tudo, salva em Arquivos › Desenhos.
+- **Controle de jogo** (Xbox/PlayStation/MFi): analógico = cursor, A = clique, B = voltar,
+  X = clique direito, Y = Launchpad, LB/RB = mesas. Em tela cheia, os botões vão para o jogo.
+- **Teclado Bluetooth**: atalhos ⌘ e teclas enviadas à página (jogos no navegador).
+- Bloqueio com Face ID, backup e restauração, sessão salva automaticamente.
 
 ## Gerar e instalar
-
 1. GitHub Desktop: Commit + Push origin.
 2. GitHub → Actions → "Gerar IPA".
 3. Baixe **WFDesk-ipa** e instale pelo Sideloadly.

@@ -5,7 +5,9 @@ import SwiftUI
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        true
+        _ = DesktopState.shared
+        GamepadManager.shared.start()
+        return true
     }
 
     // Decide qual "tela" o iOS está pedindo: a do iPhone ou a do monitor externo.

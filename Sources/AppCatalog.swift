@@ -28,6 +28,7 @@ enum AppKind: Equatable {
 }
 
 enum AppCategory: String {
+    case tools = "Ferramentas"
     case web = "Apps Web"
     case iphone = "Apps do iPhone"
     case shortcuts = "Atalhos"
@@ -46,10 +47,13 @@ struct DeskApp: Identifiable {
     var kind: AppKind = .web
     /// Tamanho fixo da janela (páginas internas como a Calculadora).
     var windowSize: CGSize? = nil
+    /// Não aparece no Launchpad/Dock (ex.: visualizador de arquivos).
+    var hidden: Bool = false
 
     var category: AppCategory {
         switch kind {
-        case .web, .page: return .web
+        case .web: return .web
+        case .page: return .tools
         case .native: return .iphone
         case .shortcut: return .shortcuts
         }
@@ -103,9 +107,9 @@ enum AppCatalog {
     }
 
     private static func page(_ id: String, _ name: String, symbol: String, tint: UInt32,
-                             size: CGSize? = nil, _ orientation: AppOrientation = .landscape) -> DeskApp {
+                             size: CGSize? = nil, _ orientation: AppOrientation = .landscape, hidden: Bool = false) -> DeskApp {
         DeskApp(id: id, name: name, url: URL(string: "https://wfdesk.local/\(id)")!, orientation: orientation,
-                iconDomain: "", symbol: symbol, tint: Color(hex: tint), kind: .page(id), windowSize: size)
+                iconDomain: "", symbol: symbol, tint: Color(hex: tint), kind: .page(id), windowSize: size, hidden: hidden)
     }
 
     /// Sites e páginas internas (abrem em janela).
@@ -127,6 +131,10 @@ enum AppCatalog {
         web("spotify", "Spotify", "https://open.spotify.com", symbol: "music.note", tint: 0x1DB954),
         web("instagram", "Instagram", "https://www.instagram.com", symbol: "camera.fill", tint: 0xE1306C, .portrait),
         web("tiktok", "TikTok", "https://www.tiktok.com", symbol: "play.circle.fill", tint: 0xFE2C55, .portrait),
+        page("arquivos", "Arquivos", symbol: "folder.fill", tint: 0x1E90FF, size: CGSize(width: 1100, height: 680)),
+        page("editor", "Editor de Texto", symbol: "doc.richtext.fill", tint: 0x3A5BD9, size: CGSize(width: 1000, height: 760)),
+        page("audio", "AudioWorkFlow", symbol: "waveform", tint: 0xFA2D48, size: CGSize(width: 900, height: 640)),
+        page("viewer", "Visualizador", symbol: "eye.fill", tint: 0x5AC8FA, hidden: true),
         page("calculadora", "Calculadora", symbol: "plusminus", tint: 0xFF9F0A, size: CGSize(width: 320, height: 540), .portrait),
         page("jogos", "DeskGames", symbol: "gamecontroller.fill", tint: 0x5E5CE6),
     ]
@@ -158,7 +166,7 @@ enum AppCatalog {
 
     /// Apps que aparecem no Dock na primeira abertura.
     static let defaultDock = ["navegador", "youtube", "gmail", "drive", "whatsapp", "instagram",
-                              "canva", "chatgpt", "spotify", "calculadora"]
+                              "canva", "chatgpt", "spotify", "arquivos", "calculadora"]
 
     /// Endereço que roda um atalho do app Atalhos e volta para o WF Desk no final.
     static func shortcutURL(_ name: String) -> URL? {
